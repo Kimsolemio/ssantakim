@@ -1,6 +1,6 @@
 import { ImportResult, importResultJsonSchema, type RecipeSource } from "@cook/shared";
 import { GenerationError, lazyFetch, selectProvider, type AiEnv, type AiPart, type AiProvider, type ImageMediaType, type ProviderName } from "./ai";
-import { geminiProvider } from "./ai/gemini";
+import { geminiProvider, geminiUploadVideo } from "./ai/gemini";
 import { IMPORT_SYSTEM_PROMPT, PAGE_READ_PROMPT } from "./prompts";
 import { parseAiJson } from "./recipe";
 import {
@@ -22,7 +22,7 @@ export type ImportEnv = AiEnv & {
   USAGE?: KVNamespace;
 };
 /** 어디서 레시피를 읽었는지 (화면 안내용) */
-export type ImportVia = "youtube_description" | "youtube_video" | "jsonld" | "page" | "caption" | "photo" | "instagram_caption";
+export type ImportVia = "youtube_description" | "youtube_video" | "jsonld" | "page" | "caption" | "photo" | "instagram_caption" | "instagram_video" | "video";
 /**
  * video: 인스타 릴스라 영상으로 더 볼 수 있다 (앱이 /import/instagram-video 로 영상을 받아 장면을 뽑아 보낸다).
  * caption 은 장면과 함께 보낼 짧은 캡션. model 이 빈 문자열이면 AI를 부르지 않은 답이다
@@ -198,6 +198,41 @@ export async function importFromUrl(env: ImportEnv, rawUrl: string, f: typeof fe
   return runImport(importAi(env, parts), parts, source, ld ? "jsonld" : "page");
 }
 
+/** 영상을 통째로 볼 때의 부탁 (말소리 + 화면 글자 + 보이는 재료·동작) */
+const VIDEO_READ_PROMPT = `캡션에 레시피가 없어서 영상을 직접 봐야 해요. 영상의 말소리(내레이션·설명)를 받아 적듯 듣고, 화면 글자·자막과 보이는 재료·동작까지 함께 써서 재료와 조리 순서를 정리해 주세요. 말이나 화면 글자로 나온 양은 그대로 옮기고, 보이기만 하는 양은 크기로 어림해 note에 "추정"이라고 적어 주세요. 영상에 없는 재료·단계는 넣지 마세요. 말소리에도 화면에도 레시피가 없고 요리하는 과정도 보이지 않으면(먹는 모습·식당·완성된 음식만) hasRecipe false 로 두세요.`;
+
+/** 서버가 한 번에 받는 영상 크기 (화면 녹화 1~2분이면 충분하다) */
+export const MAX_UPLOAD_VIDEO = 60_000_000;
+
+/**
+ * 영상 하나를 Gemini에 통째로 보여 레시피를 찾는다: 말소리를 받아 적고, 화면 글자·자막과 동작을 함께 본다.
+ * Gemini 키가 없으면 null (앱은 예전처럼 장면 사진으로 본다)
+ */
+async function watchVideo(
+  env: ImportEnv, video: { bytes: Uint8Array; type: string }, intro: string, source: RecipeSource, via: ImportVia, f: typeof fetch,
+): Promise<ImportResponse | null> {
+  if (!env.GEMINI_API_KEY) return null;
+  const file = await geminiUploadVideo(env.GEMINI_API_KEY, video.bytes, video.type, f);
+  try {
+    const gem = geminiProvider({ apiKey: env.GEMINI_API_KEY, model: env.GEMINI_MODEL, fetch: f });
+    return await runImport(gem, [{ type: "file", uri: file.uri, mediaType: file.mediaType }, { type: "text", text: `${intro}\n\n${VIDEO_READ_PROMPT}` }], source, via);
+  } finally {
+    await file.remove();
+  }
+}
+
+/** 앱이 올린 영상(화면 녹화·저장한 릴스)을 소리까지 들으며 읽는다. text 는 함께 붙여 넣은 캡션 */
+export async function importFromVideo(
+  env: ImportEnv, video: { bytes: Uint8Array; type: string }, input: { text?: string | null; url?: string | null }, f: typeof fetch = lazyFetch,
+): Promise<ImportResponse> {
+  if (!env.GEMINI_API_KEY) throw new GenerationError("영상을 소리까지 읽으려면 AI 서버에 Gemini 키가 필요해요", 501, "no_video_ai");
+  const text = input.text?.trim() ?? "";
+  const isInsta = !!input.url && linkKind(input.url) === "instagram";
+  const source: RecipeSource = { type: isInsta ? "instagram" : "text", ...(input.url && isSafePublicUrl(input.url) ? { url: input.url } : {}) };
+  const intro = `${isInsta ? "인스타그램 게시물 영상" : "요리 영상"}${text ? `\n\n함께 적힌 글:\n${text.slice(0, 8000)}` : ""}`;
+  return (await watchVideo(env, video, intro, source, isInsta ? "instagram_video" : "video", f))!;
+}
+
 /**
  * 인스타 공개 게시물: 퍼가기 페이지의 캡션(+ 캡션이 짧으면 표지 사진)으로 레시피를 찾는다.
  * 서버가 막히면 Claude 웹 읽기로 한 번 더 (실제로 인스타 페이지를 읽었을 때만 믿는다).
@@ -221,8 +256,23 @@ async function importInstagram(env: ImportEnv, rawUrl: string, f: typeof fetch):
     const shortCaption = (post.caption ?? "").replace(/\s/g, "").length < 40;
     const video = post.video ? { caption: post.caption } : undefined;
     if (post.video) await rememberInstagramVideo(env.USAGE, post.shortcode, post.video);
-    // 릴스인데 캡션이 짧으면 레시피는 영상 안에 있다: AI를 부르지 않고 앱에게 영상 장면을 보내 달라고 한다
+    // 릴스인데 캡션이 짧으면 레시피는 영상 안에 있다: Gemini가 있으면 서버가 영상을 받아 소리와 화면을 함께 본다.
+    // 못 보거나 못 찾으면 AI를 더 부르지 않고 앱에게 영상 장면을 보내 달라고 한다 (예전 흐름)
     if (video && shortCaption) {
+      if (env.GEMINI_API_KEY && post.video) {
+        try {
+          const v = await fetchInstagramVideo(post.video, f);
+          if (v) {
+            const bytes = new Uint8Array(await new Response(v.body).arrayBuffer());
+            const intro = `${header}${post.caption ? `\n\n캡션(짧음):\n${post.caption}` : ""}`;
+            const watched = await watchVideo(env, { bytes, type: v.type }, intro, source, "instagram_video", f);
+            console.log(JSON.stringify({ route: "instagram", step: "video", bytes: bytes.byteLength, hasRecipe: !!watched?.result.hasRecipe }));
+            if (watched?.result.hasRecipe) return { ...watched, video };
+          }
+        } catch (e) {
+          console.warn("instagram video analysis failed", e instanceof Error ? e.message : e);
+        }
+      }
       return { result: { hasRecipe: false, reason: "캡션이 짧아 영상을 보고 찾아야 해요", dishName: null, recipe: null }, via: "instagram_caption", provider: selectProvider(env).name, model: "", video };
     }
     const parts: AiPart[] = [];
