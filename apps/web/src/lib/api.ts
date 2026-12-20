@@ -54,25 +54,7 @@ export async function callWorkerBlob(path: string, body: unknown, signal?: Abort
   }
 }
 
-/**
- * 파일을 그대로 올리는 Worker 호출 (예: 레시피 영상). 함께 보낼 짧은 값은 주소 뒤 query 로.
- * 체험판은 올리지 않고 no_video_ai 로 끝나, 화면은 예전처럼 장면 사진으로 본다
- */
-export async function uploadWorker<T>(path: string, file: Blob, query: Record<string, string>, signal?: AbortSignal): Promise<T> {
-  if (isDemo) throw new ApiError("체험판에서는 영상을 올리지 않아요", 501, "no_video_ai");
-  const qs = new URLSearchParams(Object.entries(query).filter(([, v]) => v)).toString();
-  const res = await postWorker(`${path}${qs ? `?${qs}` : ""}`, file, signal, file.type || "video/mp4");
-  let data: unknown = null;
-  try { data = await res.json(); } catch { /* 본문 없음 */ }
-  if (!res.ok) {
-    const d = data as { error?: string; code?: string } | null;
-    throw new ApiError(friendly(res.status, d?.error), res.status, d?.code);
-  }
-  return data as T;
-}
-
-/** contentType 을 주면 body 를 그대로(파일) 보내고, 아니면 JSON 으로 보낸다 */
-async function postWorker(path: string, body: unknown, signal?: AbortSignal, contentType?: string): Promise<Response> {
+async function postWorker(path: string, body: unknown, signal?: AbortSignal): Promise<Response> {
   if (!workerConfigured) throw new ApiError("AI 서버 주소(VITE_WORKER_URL)가 설정되지 않았습니다", 0);
   // 끊긴 채로 기다리게 하지 않는다 (저장한 레시피·냉장고는 오프라인에서도 볼 수 있다)
   if (isOffline()) throw new ApiError("인터넷이 끊겨 있어요. 연결되면 다시 해 주세요", 0, "offline");
@@ -83,8 +65,8 @@ async function postWorker(path: string, body: unknown, signal?: AbortSignal, con
   try {
     res = await fetch(`${workerUrl}${path}`, {
       method: "POST",
-      headers: { "Content-Type": contentType ?? "application/json", Authorization: `Bearer ${token}`, ...familyHeader() },
-      body: contentType ? (body as Blob) : JSON.stringify(body),
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}`, ...familyHeader() },
+      body: JSON.stringify(body),
       signal,
     });
   } catch (e) {

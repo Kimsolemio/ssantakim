@@ -5,7 +5,7 @@ import { selectProvider, describeAi, GenerationError, type AiEnv } from "./ai";
 import { generateRecipe } from "./recipe";
 import { scanReceipt } from "./receipt";
 import { normalizeNames } from "./normalize";
-import { importFromUrl, importFromText, importFromVideo, instagramVideo, precheckImportUrl, MAX_UPLOAD_VIDEO } from "./import";
+import { importFromUrl, importFromText, instagramVideo, precheckImportUrl } from "./import";
 import { suggestMenus } from "./suggest";
 import { adaptRecipe, askChef, suggestSubstitutes } from "./assist";
 import { checkAllowed, chargeUsage, refundUsage, usageToday, allowList, GuardError, type GuardEnv } from "./guard";
@@ -208,7 +208,7 @@ async function handle(request: Request, env: Env): Promise<Response> {
   try {
     if (url.pathname === "/health" && request.method === "GET") {
       return json({
-        ok: true, stage: 6, features: ["recipe", "pantry/receipt", "pantry/photo", "normalize", "import/url", "import/text", "import/video", "import/instagram-video", "suggest", "ask", "adapt", "substitute", "trending"],
+        ok: true, stage: 6, features: ["recipe", "pantry/receipt", "pantry/photo", "normalize", "import/url", "import/text", "import/instagram-video", "suggest", "ask", "adapt", "substitute", "trending"],
         configured: { firebase: !!env.FIREBASE_PROJECT_ID, claude: !!env.ANTHROPIC_API_KEY, gemini: !!env.GEMINI_API_KEY, youtube: !!env.YOUTUBE_API_KEY },
         ai: describeAi(env),
         guard: { allowList: allowList(env).includes("*") ? "everyone" : allowList(env).length, perMinute: !!env.AI_LIMIT, daily: !!env.USAGE },
@@ -272,27 +272,6 @@ async function handle(request: Request, env: Env): Promise<Response> {
       const v = await instagramVideo(env, body.url);
       console.log(JSON.stringify({ route: "import/instagram-video", uid: user.uid, bytes: v.length }));
       return new Response(v.body, { status: 200, headers: { "Content-Type": v.type, "Cache-Control": "no-store", ...cors } });
-    }
-
-    // 앱이 올린 영상 파일 그대로 (화면 녹화·저장한 릴스): Gemini가 말소리와 화면 글자를 함께 읽는다.
-    // 본문은 영상 자체, 함께 붙여 넣은 글과 주소는 ?text=&url= 로 받는다. Gemini 키가 없으면 501 no_video_ai (앱은 장면 사진으로 본다)
-    if (url.pathname === "/import/video" && request.method === "POST") {
-      const user = await authenticate(request, env);
-      if (!env.GEMINI_API_KEY) throw new HttpError(501, "영상을 소리까지 읽으려면 AI 서버에 Gemini 키가 필요해요", "no_video_ai");
-      const type = (request.headers.get("Content-Type") ?? "").split(";")[0].trim().toLowerCase();
-      if (!type.startsWith("video/")) throw new HttpError(415, "영상 파일만 받을 수 있어요");
-      const len = Number(request.headers.get("Content-Length") ?? "0");
-      if (len > MAX_UPLOAD_VIDEO) throw new HttpError(413, "영상이 너무 커요. 1~2분으로 잘라 올려 주세요", "video_too_big");
-      const text = (url.searchParams.get("text") ?? "").slice(0, 8000) || null;
-      const link = (url.searchParams.get("url") ?? "").slice(0, 2000) || null;
-      const bytes = new Uint8Array(await request.arrayBuffer());
-      if (bytes.byteLength > MAX_UPLOAD_VIDEO) throw new HttpError(413, "영상이 너무 커요. 1~2분으로 잘라 올려 주세요", "video_too_big");
-      if (bytes.byteLength < 1000) throw new HttpError(400, "영상이 비어 있어요");
-      const charged = await chargeUsage(env, user.uid, "/import/video", Date.now());
-      ctx.refund = () => refundUsage(env, user.uid, charged);
-      const r = await importFromVideo(env, { bytes, type }, { text, url: link });
-      console.log(JSON.stringify({ route: "import/video", uid: user.uid, bytes: bytes.byteLength, via: r.via, hasRecipe: r.result.hasRecipe, provider: r.provider }));
-      return json(r, 200, cors);
     }
 
     if (url.pathname === "/import/text" && request.method === "POST") {

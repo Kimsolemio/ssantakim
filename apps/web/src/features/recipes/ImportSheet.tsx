@@ -8,7 +8,7 @@ import { Banner } from "../../components/ui/Banner";
 import { Field, TextArea, TextField, inputBase } from "../../components/ui/Field";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { AiProgress } from "../../components/ui/Ai";
-import { callWorker, callWorkerBlob, uploadWorker, workerConfigured, ApiError } from "../../lib/api";
+import { callWorker, callWorkerBlob, workerConfigured, ApiError } from "../../lib/api";
 import { prepareImage, type PreparedImage } from "../../lib/image";
 import { extractFrames } from "../../lib/videoFrames";
 import type { SharedPayload } from "../../lib/share";
@@ -25,7 +25,6 @@ const VIA_LABEL: Record<string, string> = {
   youtube_description: "유튜브 설명란에서 찾았어요", youtube_video: "유튜브 영상을 보고 정리했어요", jsonld: "레시피 사이트 정보를 읽었어요",
   page: "페이지 본문에서 찾았어요", caption: "붙여넣은 글에서 찾았어요", photo: "사진에서 읽었어요",
   instagram_caption: "인스타 캡션에서 찾았어요",
-  instagram_video: "인스타 영상의 말소리와 화면 글자를 보고 정리했어요", video: "영상의 말소리와 화면 글자를 보고 정리했어요",
 };
 /** 사진·영상 장면을 합쳐 한 번에 보낼 수 있는 수 (서버도 12장·9MB까지 받는다) */
 const MAX_IMAGES = 12;
@@ -39,15 +38,13 @@ const PASTE_STEPS = ["글과 사진을 읽는 중…", "레시피를 찾는 중�
 /** 인스타 릴스 영상을 받아 장면을 보는 동안 */
 const REEL_STEPS = ["영상을 받는 중…", "장면을 고르는 중…", "재료와 순서를 정리하는 중…"];
 const REEL_NOTE = "인스타 영상 장면을 보고 정리했어요";
-/** 올린 영상을 통째로(소리까지) 보는 동안 */
-const VIDEO_STEPS = ["영상을 올리는 중…", "말소리와 화면 글자를 읽는 중…", "재료와 순서를 정리하는 중…"];
 const TO_PASTE: Info = { title: "캡션을 붙여넣거나 스크린샷을 올려 주세요" };
 /** 인스타 캡션에 레시피가 없을 때: 영상 속 화면 글자를 읽게 한다 */
-const INSTA_VIDEO: Info = { title: "캡션에는 레시피가 없어요", body: "릴스를 소리와 함께 화면 녹화해 '동영상'으로 올리면 말소리와 화면 속 글자를 읽어 볼게요" };
+const INSTA_VIDEO: Info = { title: "캡션에는 레시피가 없어요", body: "릴스를 화면 녹화해 '동영상'으로 올리면 화면 속 글자와 재료를 읽어 볼게요" };
 /** 릴스 영상을 받아 봤는데도 못 찾았을 때 */
 const REEL_MISS: Info = { title: "영상에서도 레시피를 찾지 못했어요", body: "캡션을 붙여넣거나 레시피가 보이는 화면을 캡처해 올려 주세요" };
 /** 릴스 영상을 받지 못했을 때 */
-const REEL_FAIL: Info = { title: "영상을 받아 오지 못했어요", body: "릴스를 소리와 함께 화면 녹화해 '동영상'으로 올리면 말소리와 장면을 읽어 볼게요" };
+const REEL_FAIL: Info = { title: "영상을 받아 오지 못했어요", body: "릴스를 화면 녹화해 '동영상'으로 올리면 장면을 읽어 볼게요" };
 
 /** 서버 문장 "A했어요. B해 주세요." → 제목 A, 본문 B */
 function splitMessage(msg: string): Info {
@@ -80,8 +77,6 @@ export function ImportSheet({ initial, onClose, onResult, onMakeWithAi }: Props)
   const [info, setInfo] = useState<Info | null>(null);
   /** 동영상에서 장면을 뽑는 중 */
   const [framing, setFraming] = useState(false);
-  /** 마지막으로 올린 영상 파일 (서버에 Gemini가 있으면 장면 사진 대신 영상을 통째로 보내 소리까지 읽는다) */
-  const [videoFile, setVideoFile] = useState<File | null>(null);
   const [miss, setMiss] = useState<ImportResult | null>(null);
   /** 진행 문구를 바꿔 보일 때 (인스타 릴스 영상 보기) */
   const [steps, setSteps] = useState<string[] | null>(null);
@@ -170,33 +165,7 @@ export function ImportSheet({ initial, onClose, onResult, onMakeWithAi }: Props)
     const res = await run<ImportResponse>("/import/url", { url: target });
     if (res) handle(res, target);
   };
-  /**
-   * 올린 영상을 통째로 보낸다. 결과가 오면 그 답, 서버가 영상을 못 보는 경우(Gemini 없음·너무 큼·오류)는 undefined 로 장면 사진에 넘기고,
-   * 취소·한도·로그인 만료처럼 장면 사진으로도 안 될 때는 null 로 멈춘다
-   */
-  const importVideo = async (file: File): Promise<ImportResponse | null | undefined> => {
-    setBusy(true); clearNotes(); setSteps(VIDEO_STEPS);
-    const ctl = new AbortController();
-    abort.current = ctl;
-    try {
-      return await uploadWorker<ImportResponse>("/import/video", file, { text: text.trim(), url: url.trim() }, ctl.signal);
-    } catch (e) {
-      if (ctl.signal.aborted || !alive.current) return null;
-      const stop = e instanceof ApiError && (e.code === "offline" || e.status === 429 || e.status === 401);
-      if (stop) { setErr(e.message); return null; }
-      return undefined;
-    } finally {
-      if (alive.current) { setBusy(false); setSteps(null); }
-    }
-  };
-
   const importPaste = async () => {
-    // 영상을 올렸으면 먼저 영상을 통째로 (소리까지). 서버가 못 보면 아래의 장면 사진으로
-    if (videoFile && images.some((i) => i.frame)) {
-      const r = await importVideo(videoFile);
-      if (r === null) return;
-      if (r) { handle(r); return; }
-    }
     const res = await run<ImportResponse>("/import/text", {
       text: text.trim() || null, url: url.trim() || null,
       images: images.map((i) => ({ mediaType: i.mediaType, data: i.data })),
@@ -235,7 +204,6 @@ export function ImportSheet({ initial, onClose, onResult, onMakeWithAi }: Props)
       const frames = await extractFrames(file, Math.min(VIDEO_FRAMES, MAX_IMAGES - imagesRef.current.length));
       if (!alive.current) { frames.forEach((i) => URL.revokeObjectURL(i.previewUrl)); return; }
       addShots(frames.map((f) => ({ ...f, frame: true })));
-      setVideoFile(file);
       setMiss(null); setInfo(null);
     } catch (e) { if (alive.current) setErr(e instanceof Error ? e.message : "영상을 처리하지 못했어요"); }
     finally { if (alive.current) setFraming(false); if (videoRef.current) videoRef.current.value = ""; }

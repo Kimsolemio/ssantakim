@@ -31,8 +31,6 @@ export const ROUTE_COST: Record<string, number> = {
   "/pantry/receipt": 2,
   "/import/url": 1,
   "/import/text": 1,
-  /** 영상을 통째로 보는 건 장면 사진(2)보다 무겁다 */
-  "/import/video": 2,
   "/normalize": 0,
   "/suggest": 1,
   "/ask": 0.5,

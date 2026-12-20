@@ -21,9 +21,7 @@ export type AiPart =
   | { type: "text"; text: string }
   | { type: "image"; mediaType: ImageMediaType; data: string }
   /** 유튜브 영상 자체 (Gemini만 이해할 수 있다) */
-  | { type: "youtube"; url: string }
-  /** Gemini Files API 에 올린 영상 (말소리와 화면을 함께 본다. Gemini만 이해할 수 있다) */
-  | { type: "file"; uri: string; mediaType: string };
+  | { type: "youtube"; url: string };
 
 export type JsonRequest = {
   system: string;
