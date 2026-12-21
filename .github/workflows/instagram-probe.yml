@@ -22,9 +22,9 @@ concurrency:
 jobs:
   probe:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     env:
-      IG_URL: ${{ inputs.url || 'https://www.instagram.com/p/fA9uwTtkSN/' }}
+      IG_URL: ${{ inputs.url || 'https://www.instagram.com/reel/Dd0ld-ABhlF/' }}
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -80,7 +80,7 @@ jobs:
           {
             echo "### 점검한 링크: $IG_URL"
             echo '```'
-            grep -E '^(THIS MACHINE|CLAUDE|IMPORT URL|REEL VIDEO|REEL|GEMINI SPEECH) ' "$RUNNER_TEMP/live.log" || echo "(결과 없음)"
+            grep -E '^(THIS MACHINE|CLAUDE|IMPORT URL|REEL VIDEO|REEL|GEMINI SPEECH|GEMINI VOICE|GEMINI RAW) ' "$RUNNER_TEMP/live.log" || echo "(결과 없음)"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
       - name: 임시 Worker 지우기
