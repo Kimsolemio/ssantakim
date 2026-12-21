@@ -21,9 +21,11 @@ const url = process.env.COOK_INSTAGRAM_URL;
 const key = process.env.COOK_ANTHROPIC_API_KEY;
 const gemKey = process.env.COOK_GEMINI_API_KEY;
 /** 서버에 설정한 Gemini 모델 (wrangler.toml) */
-const configured = readFileSync(new URL("../wrangler.toml", import.meta.url), "utf8").match(/^GEMINI_MODEL = "(.*?)"/m)?.[1] ?? "gemini-2.5-flash";
-/** 말소리 점검에서 견줘 볼 모델들 (COOK_GEMINI_MODELS=a,b 로 바꾼다). 첫 줄이 서버 설정 */
-const MODELS = [...new Set((process.env.COOK_GEMINI_MODELS || [configured, "gemini-3.5-flash-lite", "gemini-3.5-flash", "gemini-3.6-flash", "gemini-3.7-flash", "gemini-3.8-flash", "gemini-flash-latest", "gemini-omni-1.2-flash"].join(","))
+const toml = readFileSync(new URL("../wrangler.toml", import.meta.url), "utf8");
+const configured = toml.match(/^GEMINI_MODEL = "(.*?)"/m)?.[1] ?? "gemini-3.5-flash-lite";
+const backup = toml.match(/^GEMINI_FALLBACK_MODEL = "(.*?)"/m)?.[1];
+/** 말소리 점검에서 견줘 볼 모델들 (COOK_GEMINI_MODELS=a,b 로 바꾼다. 예: gemini-3.7-flash,gemini-3.8-flash). 기본은 서버 설정 둘 */
+const MODELS = [...new Set((process.env.COOK_GEMINI_MODELS || [configured, backup ?? ""].join(","))
   .split(",").map((m) => m.trim()).filter(Boolean))];
 /** 말소리 점검에서 처음으로 레시피를 찾은 모델 (mov·릴스 점검은 이 모델로) */
 let working: string | null = null;

@@ -19,7 +19,8 @@ DAILY_LIMIT_TOTAL = "150"     # 하루 가족 전체
 AI_PROVIDER = "auto"
 CLAUDE_MODEL = "claude-sonnet-5-5"        # 레시피·사진 가져오기·바꾸기·추천·영수증 (Opus보다 싸고 빠름. 더 꼼꼼히 하려면 claude-opus-5-5)
 CLAUDE_FAST_MODEL = "claude-haiku-5-5"     # 이름 정리·물어보기·대체 재료 (빠르고 쌈)
-GEMINI_MODEL = "gemini-2.5-flash"
+GEMINI_MODEL = "gemini-3.5-flash-lite"           # 영상 말소리 읽기·유튜브 영상 (빠르고 무료 등급에서 잘 열린다)
+GEMINI_FALLBACK_MODEL = "gemini-3.6-flash"       # 위 모델이 바쁘거나(503) 무료 한도에 걸리면 영상은 이 모델로 한 번 더
 
 # 한국에서 부르면 Cloudflare가 홍콩(HKG) 서버에서 돌리는데, Claude API는 홍콩에서 오는 요청을 막는다
 # (403 "Request not allowed"). 그래서 Worker를 미국 동부에서 돌게 한다.

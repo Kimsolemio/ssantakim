@@ -1,6 +1,6 @@
 import { ImportResult, importResultJsonSchema, type RecipeSource } from "@cook/shared";
 import { GenerationError, lazyFetch, selectProvider, type AiEnv, type AiPart, type AiProvider, type ImageMediaType, type ProviderName } from "./ai";
-import { geminiProvider, geminiUploadVideo, geminiVideoType } from "./ai/gemini";
+import { GEMINI_DEFAULT_MODEL, geminiProvider, geminiUploadVideo, geminiVideoType } from "./ai/gemini";
 import { IMPORT_SYSTEM_PROMPT, PAGE_READ_PROMPT } from "./prompts";
 import { parseAiJson } from "./recipe";
 import {
@@ -243,9 +243,19 @@ async function watchVideo(
   const type = geminiVideoType(video.type);
   if (!type) throw new GenerationError("이 영상 형식은 AI가 읽지 못해요", 415, "video_type");
   const file = await geminiUploadVideo(env.GEMINI_API_KEY, video.bytes, type, f);
+  const parts: AiPart[] = [{ type: "file", uri: file.uri, mediaType: file.mediaType }, { type: "text", text: `${intro}\n\n${VIDEO_READ_PROMPT}` }];
+  // 무료 등급은 모델이 붐비거나(503) 모델별 한도에 자주 걸린다: 올린 파일은 그대로 두고 다음 모델로 한 번 더
+  const models = [...new Set([env.GEMINI_MODEL || GEMINI_DEFAULT_MODEL, env.GEMINI_FALLBACK_MODEL].filter((m): m is string => !!m))];
   try {
-    const gem = geminiProvider({ apiKey: env.GEMINI_API_KEY, model: env.GEMINI_MODEL, fetch: f });
-    return await runImport(gem, [{ type: "file", uri: file.uri, mediaType: file.mediaType }, { type: "text", text: `${intro}\n\n${VIDEO_READ_PROMPT}` }], source, via);
+    for (let i = 0; ; i++) {
+      try {
+        return await runImport(geminiProvider({ apiKey: env.GEMINI_API_KEY, model: models[i], fetch: f }), parts, source, via);
+      } catch (e) {
+        const retry = e instanceof GenerationError && (e.code === "ai_busy" || e.code === "ai_quota" || e.code === "model_missing");
+        if (!retry || i + 1 >= models.length) throw e;
+        console.warn(JSON.stringify({ route: "video", model: models[i], next: models[i + 1], code: (e as GenerationError).code }));
+      }
+    }
   } finally {
     await file.remove();
   }

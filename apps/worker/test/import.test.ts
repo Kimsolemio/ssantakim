@@ -680,6 +680,44 @@ describe("영상을 통째로 보기 (Gemini: 말소리 + 화면 글자)", () =>
     expect(await usage()).toBe(2);
   });
 
+  it("tries the backup model with the same uploaded file when the first is busy or over its free limit", async () => {
+    const e2: Env = { ...gEnv, GEMINI_MODEL: "gemini-main", GEMINI_FALLBACK_MODEL: "gemini-backup" };
+    for (const [status, body] of [[503, { error: { code: 503, message: "high demand", status: "UNAVAILABLE" } }], [429, { error: { code: 429, message: "quota", status: "RESOURCE_EXHAUSTED" } }]] as const) {
+      const calls = stub([
+        ...geminiFiles(found()).filter((r) => !r.match("https://x/:generateContent")),
+        { match: (u: string) => u.includes("/models/gemini-main:generateContent"), reply: () => jsonResponse(body, status) },
+        { match: (u: string) => u.includes("/models/gemini-backup:generateContent"), reply: () => jsonResponse({ candidates: [{ content: { parts: [{ text: found() }] }, finishReason: "STOP" }] }) },
+      ]);
+      const r = await upload(5000, "", e2);
+      expect(r.status).toBe(200);
+      expect(await r.json()).toMatchObject({ provider: "gemini", model: "gemini-backup", result: { hasRecipe: true } });
+      const gens = calls.filter((c) => c.url.includes(":generateContent"));
+      expect(gens.map((c) => c.url.split("/models/")[1])).toEqual(["gemini-main:generateContent", "gemini-backup:generateContent"]);
+      expect(gens[1].body.contents[0].parts[0]).toEqual(gens[0].body.contents[0].parts[0]);
+      // 한 번만 올리고 한 번만 지운다
+      expect(calls.filter((c) => c.url === "https://generativelanguage.googleapis.com/upload/v1beta/files")).toHaveLength(1);
+      expect(calls.filter((c) => c.url === FILE && c.method === "DELETE")).toHaveLength(1);
+    }
+  });
+
+  it("does not try the backup model for other failures, and says busy when both are busy", async () => {
+    const e2: Env = { ...gEnv, GEMINI_MODEL: "gemini-main", GEMINI_FALLBACK_MODEL: "gemini-backup" };
+    let calls = stub([
+      ...geminiFiles(found()).filter((r) => !r.match("https://x/:generateContent")),
+      { match: (u: string) => u.includes(":generateContent"), reply: () => jsonResponse({ error: { code: 400, message: "bad", status: "INVALID_ARGUMENT" } }, 400) },
+    ]);
+    expect((await upload(5000, "", e2)).status).toBe(502);
+    expect(calls.filter((c) => c.url.includes(":generateContent"))).toHaveLength(1);
+    calls = stub([
+      ...geminiFiles(found()).filter((r) => !r.match("https://x/:generateContent")),
+      { match: (u: string) => u.includes(":generateContent"), reply: () => jsonResponse({ error: { code: 503, message: "high demand", status: "UNAVAILABLE" } }, 503) },
+    ]);
+    const r = await upload(5000, "", e2);
+    expect(r.status).toBe(503);
+    expect(await r.json()).toMatchObject({ code: "ai_busy" });
+    expect(calls.filter((c) => c.url.includes(":generateContent"))).toHaveLength(2);
+  });
+
   it("only sends the key to Gemini over https and never follows redirects", async () => {
     const calls = stub(geminiFiles(found()));
     expect((await upload(5000)).status).toBe(200);

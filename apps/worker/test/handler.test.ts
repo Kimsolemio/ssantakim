@@ -286,7 +286,7 @@ describe("/recipe with Gemini", () => {
     const r = await recipeReq(env);
     expect(r.status).toBe(200);
     expect((await r.json() as any).provider).toBe("gemini");
-    expect(calls[0].url).toContain("generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent");
+    expect(calls[0].url).toContain("generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent");
     expect(calls[0].headers.get("x-goog-api-key")).toBe("gem-key");
     expect(calls[0].body.generationConfig.responseMimeType).toBe("application/json");
   });

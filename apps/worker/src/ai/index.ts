@@ -14,6 +14,8 @@ export type AiEnv = {
   CLAUDE_FAST_MODEL?: string;
   GEMINI_API_KEY?: string;
   GEMINI_MODEL?: string;
+  /** 영상 읽기에서 GEMINI_MODEL 이 바쁘거나(503) 한도에 걸리거나 없을 때 한 번 더 쓰는 모델 */
+  GEMINI_FALLBACK_MODEL?: string;
 };
 
 function pick(env: AiEnv): ProviderName {

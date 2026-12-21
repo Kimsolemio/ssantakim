@@ -54,7 +54,8 @@ for (const [name, c] of checks) {
 }
 // Gemini (있을 때만): 쓰는 모델이 목록에 있는지, 짧게 답하는지
 if (gemKey) {
-  const gem = process.env.GEMINI_MODEL || tomlVar("GEMINI_MODEL") || "gemini-2.5-flash";
+  const gem = process.env.GEMINI_MODEL || tomlVar("GEMINI_MODEL") || "gemini-3.5-flash-lite";
+  const gemBackup = process.env.GEMINI_FALLBACK_MODEL || tomlVar("GEMINI_FALLBACK_MODEL");
   const G = "https://generativelanguage.googleapis.com/v1beta";
   const gh = { "x-goog-api-key": gemKey, "content-type": "application/json" };
   for (const [name, run] of [
@@ -65,14 +66,14 @@ if (gemKey) {
       const ids = (j.models ?? []).map((m) => String(m.name).replace(/^models\//, "")).filter((n) => n.startsWith("gemini"));
       return `${ids.includes(gem) ? "✅" : "❌"} Gemini 모델 목록 (${gem} ${ids.includes(gem) ? "있음" : "없음"}): ${ids.slice(0, 40).join(", ")}`;
     }],
-    [`${gem} 기본`, async () => {
-      const res = await fetch(`${G}/models/${encodeURIComponent(gem)}:generateContent`, {
+    ...[gem, gemBackup].filter(Boolean).map((m) => [`${m} 기본`, async () => {
+      const res = await fetch(`${G}/models/${encodeURIComponent(m)}:generateContent`, {
         method: "POST", headers: gh,
         body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: "Reply with the single word: ok" }] }], generationConfig: { maxOutputTokens: 64 } }),
       });
       const j = await res.json().catch(() => ({}));
-      return res.ok ? `✅ ${gem} 기본: ${res.status} (${j.modelVersion ?? ""})` : `❌ ${gem} 기본: ${res.status} ${j.error?.status ?? ""} — ${hide(j.error?.message ?? "")}`;
-    }],
+      return res.ok ? `✅ ${m} 기본: ${res.status} (${j.modelVersion ?? ""})` : `❌ ${m} 기본: ${res.status} ${j.error?.status ?? ""} — ${hide(j.error?.message ?? "")}`;
+    }]),
   ]) {
     let line;
     try { line = await run(); } catch (e) { line = `❌ ${name}: 연결 실패 — ${hide(e instanceof Error ? e.message : e)}`; }

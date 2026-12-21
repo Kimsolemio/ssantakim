@@ -4,7 +4,7 @@
  */
 import { billedError, GenerationError, lazyFetch, type AiPart, type AiProvider, type JsonRequest, type JsonResult } from "./types";
 
-export const GEMINI_DEFAULT_MODEL = "gemini-2.5-flash";
+export const GEMINI_DEFAULT_MODEL = "gemini-3.5-flash-lite";
 
 type GeminiResponse = {
   candidates?: { content?: { parts?: { text?: string }[] }; finishReason?: string }[];
@@ -47,7 +47,9 @@ export function geminiProvider(opts: { apiKey: string; model?: string; fetch?: t
         const status = data.error?.status ?? "", msg = data.error?.message ?? res.statusText;
         if (res.status === 400 && /API key/i.test(msg)) throw new GenerationError("AI API 키가 올바르지 않습니다 (Worker 설정 확인)", 502);
         if (res.status === 429 || status === "RESOURCE_EXHAUSTED") throw new GenerationError("무료 사용량 한도에 걸렸습니다. 1분 뒤 다시 시도하세요 (하루 한도면 내일)", 429, "ai_quota");
-        if (res.status === 404) throw new GenerationError(`AI 모델을 찾을 수 없습니다: ${model} (GEMINI_MODEL 확인)`, 502);
+        if (res.status === 404) throw new GenerationError(`AI 모델을 찾을 수 없습니다: ${model} (GEMINI_MODEL 확인)`, 502, "model_missing");
+        // 몰릴 때 자주 나온다 ("high demand"). 영상은 다른 모델로 한 번 더 해 본다
+        if (res.status === 503 || status === "UNAVAILABLE") throw new GenerationError("AI가 지금 붐벼요. 잠시 뒤 다시 해 주세요", 503, "ai_busy");
         throw new GenerationError(`AI 호출 실패 (${res.status}): ${msg}`, 502);
       }
       if (data.promptFeedback?.blockReason) throw new GenerationError("AI가 이 요청을 처리할 수 없다고 판단했습니다", 422);
