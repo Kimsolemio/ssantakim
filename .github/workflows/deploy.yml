@@ -68,6 +68,7 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
           set -o pipefail
           pnpm exec wrangler deploy 2>&1 | tee "$RUNNER_TEMP/worker.log"
@@ -79,6 +80,12 @@ jobs:
           else
             echo "::notice title=인기 레시피 꺼짐::비밀값 YOUTUBE_API_KEY 를 넣으면 '오늘의 인기 레시피'가 켜집니다"
           fi
+          # 선택: 영상을 소리까지 듣고 읽기 (인스타 릴스·올린 동영상·유튜브 영상). 다른 기능은 그대로 Claude
+          if [ -n "$GEMINI_API_KEY" ]; then
+            printf '%s' "$GEMINI_API_KEY" | pnpm exec wrangler secret put GEMINI_API_KEY
+          else
+            echo "::notice title=영상 말소리 읽기 꺼짐::비밀값 GEMINI_API_KEY 를 넣으면 영상의 말소리까지 듣고 레시피를 찾습니다 (없으면 장면 사진으로)"
+          fi
           echo "url=$url" >> "$GITHUB_OUTPUT"
       - name: AI 연결 점검 (키로 짧게 물어보고 결과만 적기)
         if: steps.check.outputs.web == '1' && steps.check.outputs.worker == '1'
@@ -86,6 +93,7 @@ jobs:
         timeout-minutes: 3
         env:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: node scripts/ci-ai-check.mjs
       - name: 앱 만들기
         if: steps.check.outputs.web == '1'

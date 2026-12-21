@@ -1,9 +1,11 @@
 // 배포 때 AI 키로 아주 짧은 요청 몇 개를 보내, 어떤 기능이 막혀 있는지 결과(상태 코드·오류 문구)만 적는다.
 // 키 값은 어디에도 찍지 않는다. 실패해도 배포는 그대로 진행된다 (deploy.yml 에서 continue-on-error).
-// 쓰는 값: ANTHROPIC_API_KEY (비밀값), CLAUDE_MODEL·CLAUDE_FAST_MODEL (없으면 wrangler.toml 값, 그것도 없으면 기본값)
+// 쓰는 값: ANTHROPIC_API_KEY (비밀값), CLAUDE_MODEL·CLAUDE_FAST_MODEL (없으면 wrangler.toml 값, 그것도 없으면 기본값),
+// GEMINI_API_KEY (선택 비밀값, 영상 말소리 읽기)·GEMINI_MODEL
 import { appendFileSync, readFileSync } from "node:fs";
 
 const key = process.env.ANTHROPIC_API_KEY ?? "";
+const gemKey = process.env.GEMINI_API_KEY ?? "";
 if (!key) { console.log("ANTHROPIC_API_KEY 없음: 건너뜀"); process.exit(0); }
 const toml = readFileSync(new URL("../apps/worker/wrangler.toml", import.meta.url), "utf8");
 const tomlVar = (k) => toml.match(new RegExp(`^${k} = "(.*?)"`, "m"))?.[1];
@@ -14,7 +16,11 @@ const headers = (beta) => ({
   "x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json",
   ...(beta ? { "anthropic-beta": beta } : {}),
 });
-const hide = (s) => String(s).split(key).join("***").slice(0, 300);
+const hide = (s) => {
+  let t = String(s).split(key).join("***");
+  if (gemKey) t = t.split(gemKey).join("***");
+  return t.slice(0, 300);
+};
 const hi = { max_tokens: 16, messages: [{ role: "user", content: "Reply with the single word: ok" }] };
 
 const checks = [
@@ -45,5 +51,35 @@ for (const [name, c] of checks) {
   }
   console.log(line);
   lines.push(`- ${line}`);
+}
+// Gemini (있을 때만): 쓰는 모델이 목록에 있는지, 짧게 답하는지
+if (gemKey) {
+  const gem = process.env.GEMINI_MODEL || tomlVar("GEMINI_MODEL") || "gemini-2.5-flash";
+  const G = "https://generativelanguage.googleapis.com/v1beta";
+  const gh = { "x-goog-api-key": gemKey, "content-type": "application/json" };
+  for (const [name, run] of [
+    ["Gemini 모델 목록", async () => {
+      const res = await fetch(`${G}/models?pageSize=200`, { headers: gh });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) return `❌ Gemini 모델 목록: ${res.status} — ${hide(j.error?.message ?? "")}`;
+      const ids = (j.models ?? []).map((m) => String(m.name).replace(/^models\//, "")).filter((n) => n.startsWith("gemini"));
+      return `${ids.includes(gem) ? "✅" : "❌"} Gemini 모델 목록 (${gem} ${ids.includes(gem) ? "있음" : "없음"}): ${ids.slice(0, 40).join(", ")}`;
+    }],
+    [`${gem} 기본`, async () => {
+      const res = await fetch(`${G}/models/${encodeURIComponent(gem)}:generateContent`, {
+        method: "POST", headers: gh,
+        body: JSON.stringify({ contents: [{ role: "user", parts: [{ text: "Reply with the single word: ok" }] }], generationConfig: { maxOutputTokens: 64 } }),
+      });
+      const j = await res.json().catch(() => ({}));
+      return res.ok ? `✅ ${gem} 기본: ${res.status} (${j.modelVersion ?? ""})` : `❌ ${gem} 기본: ${res.status} ${j.error?.status ?? ""} — ${hide(j.error?.message ?? "")}`;
+    }],
+  ]) {
+    let line;
+    try { line = await run(); } catch (e) { line = `❌ ${name}: 연결 실패 — ${hide(e instanceof Error ? e.message : e)}`; }
+    console.log(line);
+    lines.push(`- ${line}`);
+  }
+} else {
+  lines.push("- Gemini 키 없음 (영상 말소리 읽기 꺼짐)");
 }
 if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### AI 연결 점검\n\n${lines.join("\n")}\n\n`);

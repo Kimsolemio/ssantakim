@@ -3,6 +3,8 @@
  *   COOK_INSTAGRAM_URL=https://www.instagram.com/p/... [COOK_ANTHROPIC_API_KEY=sk-ant-...] pnpm --filter @cook/worker exec vitest run instagram-live
  * 이 컴퓨터에서 직접 읽기 + (키가 있으면) Claude 웹 읽기, 링크 가져오기, 릴스 영상 장면으로 레시피 정리까지 결과만 적는다.
  * 장면 뽑기는 앱(브라우저) 대신 ffmpeg 로 같은 간격·크기로 한다. 실패로 끝나지 않는다.
+ * COOK_GEMINI_API_KEY 가 있으면 Gemini가 영상을 통째로(소리까지) 읽는지도 본다:
+ * 말로만 레시피를 읽어 주는 영상(espeak-ng 로 만든 소리 + 글자 없는 화면, mp4·mov)과, 릴스 영상 그 자체.
  */
 import { Buffer } from "node:buffer";
 import { execFileSync } from "node:child_process";
@@ -11,12 +13,48 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it } from "vitest";
 import { claudeProvider } from "../src/ai/claude";
-import { importFromText, importFromUrl } from "../src/import";
+import { importFromText, importFromUrl, importFromVideo, type ImportResponse } from "../src/import";
 import { fetchInstagramVideo, instagramPost, instagramShortcode, resolveInstagramUrl } from "../src/instagram";
 import { PAGE_READ_PROMPT } from "../src/prompts";
 
 const url = process.env.COOK_INSTAGRAM_URL;
 const key = process.env.COOK_ANTHROPIC_API_KEY;
+const gemKey = process.env.COOK_GEMINI_API_KEY;
+/** 진짜 서버와 같은 설정: 다른 일은 Claude, 영상은 Gemini */
+const gemEnv = () => ({ GEMINI_API_KEY: gemKey!, ...(key ? { ANTHROPIC_API_KEY: key } : {}), GEMINI_MODEL: process.env.COOK_GEMINI_MODEL || "gemini-2.5-flash" });
+
+function summary(r: ImportResponse) {
+  const rec = r.result.recipe;
+  return {
+    via: r.via, provider: r.provider, model: r.model, hasRecipe: r.result.hasRecipe, reason: r.result.reason, title: rec?.title ?? null,
+    ingredients: rec?.ingredients.map((i) => `${i.name} ${i.qty ?? ""}${i.unit === "기타" ? "" : i.unit}${i.note ? ` (${i.note})` : ""}`) ?? [],
+    steps: rec?.steps.map((x) => x.text) ?? [],
+  };
+}
+
+/** 말로만 레시피를 읽어 주는 영상 (화면에는 글자 없이 색만). 소리를 못 들으면 레시피를 찾을 수 없다 */
+const SPEECH = "간장찜닭 양념 만드는 법입니다. 간장 다섯 큰술, 설탕 두 큰술, 다진 마늘 한 큰술을 섞어 주세요. 닭 오백 그램에 양념을 붓고 뚜껑을 덮어 중불에서 이십 분 졸여 주세요. 마지막에 대파 한 대를 썰어 올리면 끝입니다.";
+
+describe.skipIf(!gemKey)("live Gemini video", () => {
+  it("hears a recipe that is only spoken (mp4 and iPhone mov)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "speech-"));
+    const wav = join(dir, "speech.wav");
+    try { execFileSync("espeak-ng", ["-v", "ko", "-s", "135", "-w", wav, SPEECH]); }
+    catch (e) { console.log("GEMINI SPEECH", "espeak-ng 없음: 건너뜀", e instanceof Error ? e.message.slice(0, 200) : e); return; }
+    for (const [ext, type, codec] of [["mp4", "video/mp4", "libx264"], ["mov", "video/quicktime", "libx264"]] as const) {
+      const out = join(dir, `speech.${ext}`);
+      execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "color=c=0xd9c7a7:s=480x854:r=15", "-i", wav, "-shortest", "-c:v", codec, "-pix_fmt", "yuv420p", "-c:a", "aac", out]);
+      const bytes = new Uint8Array(readFileSync(out));
+      const t0 = Date.now();
+      try {
+        const r = await importFromVideo(gemEnv(), { bytes, type }, { text: null, url: null });
+        console.log("GEMINI SPEECH", JSON.stringify({ type, bytes: bytes.byteLength, seconds: Math.round((Date.now() - t0) / 1000), ...summary(r) }));
+      } catch (e) {
+        console.log("GEMINI SPEECH", JSON.stringify({ type, bytes: bytes.byteLength, seconds: Math.round((Date.now() - t0) / 1000), error: e instanceof Error ? e.message.slice(0, 400) : String(e) }));
+      }
+    }
+  }, 300_000);
+});
 
 describe.skipIf(!url)("live Instagram", () => {
   it("reads the post from this machine", async () => {
@@ -57,6 +95,16 @@ describe.skipIf(!url)("live Instagram", () => {
       if (v) bytes = new Uint8Array(await new Response(v.body).arrayBuffer());
     }
     if (!bytes?.byteLength) { console.log("REEL", "영상을 받지 못함"); return; }
+    // Gemini가 있으면 진짜 서버처럼 먼저 영상을 통째로(소리까지) 본다
+    if (gemKey) {
+      const t0 = Date.now();
+      try {
+        const g = await importFromVideo(gemEnv(), { bytes, type: "video/mp4" }, { text: caption, url: url! });
+        console.log("REEL GEMINI", JSON.stringify({ seconds: Math.round((Date.now() - t0) / 1000), bytes: bytes.byteLength, ...summary(g) }));
+      } catch (e) {
+        console.log("REEL GEMINI", JSON.stringify({ seconds: Math.round((Date.now() - t0) / 1000), error: e instanceof Error ? e.message.slice(0, 400) : String(e) }));
+      }
+    }
     const dir = mkdtempSync(join(tmpdir(), "reel-"));
     const file = join(dir, "reel.mp4");
     writeFileSync(file, bytes);

@@ -1,6 +1,7 @@
 name: 인스타 읽기 점검
 # 인스타 게시물 하나를 실제로 읽어 본다: ① GitHub 서버에서 직접(+ 앱처럼 링크 가져오기, 릴스면 영상 장면으로 레시피 정리)
-# ② Claude 웹 읽기 ③ 진짜 AI 서버와 같은 곳(Cloudflare, 미국 동부).
+# ② Claude 웹 읽기 ③ 진짜 AI 서버와 같은 곳(Cloudflare, 미국 동부). Gemini 키가 있으면 영상을 소리까지 듣는지도
+# (말로만 레시피를 읽어 주는 영상을 만들어 보내 보고, 릴스 영상도 통째로 보낸다).
 # ③은 같은 코드를 임시 Worker(family-cook-ig-probe)로 잠깐 올려 읽고 바로 지운다. 결과는 실행 화면의 Summary에 적힌다.
 # Claude 요금이 조금 들어서(몇 번), 이 파일·점검 코드를 고쳐 올릴 때와 손으로 누를 때만 돈다.
 on:
@@ -29,9 +30,9 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: 장면 뽑기 도구(ffmpeg)
+      - name: 장면 뽑기·말소리 만들기 도구(ffmpeg, espeak-ng)
         continue-on-error: true
-        run: command -v ffmpeg >/dev/null || (sudo apt-get update -q && sudo apt-get install -y -q ffmpeg)
+        run: (command -v ffmpeg >/dev/null && command -v espeak-ng >/dev/null) || (sudo apt-get update -q && sudo apt-get install -y -q ffmpeg espeak-ng)
       - name: Cloudflare(진짜 AI 서버와 같은 곳)에 임시 Worker 올리기
         id: probe
         working-directory: apps/worker
@@ -66,6 +67,7 @@ jobs:
         env:
           COOK_INSTAGRAM_URL: ${{ env.IG_URL }}
           COOK_ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          COOK_GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           COOK_PROBE_URL: ${{ env.PROBE_URL }}
           COOK_PROBE_TOKEN: ${{ env.PROBE_TOKEN }}
         run: |
@@ -74,7 +76,7 @@ jobs:
           {
             echo "### 점검한 링크: $IG_URL"
             echo '```'
-            grep -E '^(THIS MACHINE|CLAUDE|IMPORT URL|REEL VIDEO|REEL) ' "$RUNNER_TEMP/live.log" || echo "(결과 없음)"
+            grep -E '^(THIS MACHINE|CLAUDE|IMPORT URL|REEL VIDEO|REEL|GEMINI SPEECH) ' "$RUNNER_TEMP/live.log" || echo "(결과 없음)"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
       - name: 임시 Worker 지우기
