@@ -41,6 +41,8 @@ const REEL_STEPS = ["영상을 받는 중…", "장면을 고르는 중…", "�
 const REEL_NOTE = "인스타 영상 장면을 보고 정리했어요";
 /** 서버가 통째로 받는 영상 크기 (Worker의 MAX_UPLOAD_VIDEO 와 같은 값). 더 크면 올리지 않고 장면 사진으로 */
 const MAX_VIDEO_UPLOAD = 50_000_000;
+/** 서버(Gemini)가 읽는 영상 형식 (Worker의 geminiVideoType 과 같은 목록). 다른 형식은 올리지 않고 장면 사진으로 */
+const VIDEO_TYPES = new Set(["video/mp4", "video/mpeg", "video/mov", "video/quicktime", "video/avi", "video/x-msvideo", "video/x-flv", "video/mpg", "video/webm", "video/wmv", "video/x-ms-wmv", "video/3gpp", "video/3gpp2"]);
 /** 영상과 함께 주소 뒤에 붙여 보내는 글의 길이 (주소가 너무 길면 서버가 받지 않는다) */
 const VIDEO_TEXT_MAX = 1000;
 /** 우리 서버의 한도(1분·하루): 장면 사진으로 다시 물어도 같은 한도라 멈춘다. Gemini 무료 한도(ai_quota)는 장면 사진으로 넘어간다 */
@@ -204,11 +206,19 @@ export function ImportSheet({ initial, onClose, onResult, onMakeWithAi }: Props)
   };
 
   const importPaste = async () => {
-    // 이 영상의 장면만 올렸으면 먼저 영상을 통째로 (소리까지). 서버가 못 보면 아래의 장면 사진으로
-    const onlyThisVideo = !!video && images.length > 0 && images.every((i) => video.frames.has(i.previewUrl));
-    if (video && onlyThisVideo && video.file.size <= MAX_VIDEO_UPLOAD && (setBusy(true), await videoAiAvailable())) {
+    // 이 영상의 장면을 하나도 빼지 않고 그대로 올렸으면 먼저 영상을 통째로 (소리까지). 서버가 못 보면 아래의 장면 사진으로.
+    // 장면을 뺐으면(보이기 싫은 장면일 수 있다) 영상 전체를 보내지 않는다
+    const wholeVideo = !!video && images.length === video.frames.size && images.every((i) => video.frames.has(i.previewUrl))
+      && video.file.size <= MAX_VIDEO_UPLOAD && VIDEO_TYPES.has((video.file.type || "video/mp4").toLowerCase());
+    if (video && wholeVideo) {
+      // 서버에 묻는 동안에도 취소할 수 있게
+      setBusy(true); clearNotes();
+      const ctl = new AbortController();
+      abort.current = ctl;
+      const can = await videoAiAvailable();
       if (!alive.current) return;
-      const r = await importVideo(video.file);
+      if (ctl.signal.aborted) { setBusy(false); return; }
+      const r = can ? await importVideo(video.file) : undefined;
       if (r === null) return;
       if (r) { handle(r); return; }
     }
@@ -249,8 +259,10 @@ export function ImportSheet({ initial, onClose, onResult, onMakeWithAi }: Props)
     try {
       const frames = await extractFrames(file, Math.min(VIDEO_FRAMES, MAX_IMAGES - imagesRef.current.length));
       if (!alive.current) { frames.forEach((i) => URL.revokeObjectURL(i.previewUrl)); return; }
+      // 칸에 실제로 들어간 장면만 기억한다 (자리가 모자라 버린 장면은 빼고)
+      const room = MAX_IMAGES - imagesRef.current.length;
       addShots(frames.map((f) => ({ ...f, frame: true })));
-      setVideo({ file, frames: new Set(frames.map((f) => f.previewUrl)) });
+      setVideo({ file, frames: new Set(frames.slice(0, Math.max(0, room)).map((f) => f.previewUrl)) });
       setMiss(null); setInfo(null);
     } catch (e) { if (alive.current) setErr(e instanceof Error ? e.message : "영상을 처리하지 못했어요"); }
     finally { if (alive.current) setFraming(false); if (videoRef.current) videoRef.current.value = ""; }

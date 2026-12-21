@@ -3,6 +3,7 @@ import handler, { type Env } from "../src/index";
 import { makeSigner, PROJECT, SAMPLE_RECIPE, FAKE_IMAGE, jsonResponse, claudeMessage } from "./helpers";
 import { resetInstagramBlock } from "../src/instagram";
 import { geminiUploadVideo, geminiVideoType } from "../src/ai/gemini";
+import { readCapped } from "../src/import";
 
 let signer: Awaited<ReturnType<typeof makeSigner>>;
 let token: string;
@@ -689,6 +690,26 @@ describe("영상을 통째로 보기 (Gemini: 말소리 + 화면 글자)", () =>
     const c2 = stub([{ match: (u: string) => u === "https://generativelanguage.googleapis.com/upload/v1beta/files", reply: () => new Response("{}", { headers: { "x-goog-upload-url": "http://generativelanguage.googleapis.com/upload/x" } }) }]);
     expect((await upload(5000)).status).toBe(502);
     expect(c2.some((c) => c.url.startsWith("http://"))).toBe(false);
+  });
+});
+
+describe("readCapped", () => {
+  const stream = (...parts: number[]) => new ReadableStream<Uint8Array>({
+    start(c) { parts.forEach((n, i) => c.enqueue(new Uint8Array(n).fill(i + 1))); c.close(); },
+  });
+  it("reads into one buffer of the declared size", async () => {
+    const b = await readCapped(stream(3, 4), 100, 7);
+    expect(Array.from(b!)).toEqual([1, 1, 1, 2, 2, 2, 2]);
+  });
+  it("gives up when more than declared or more than the cap arrives", async () => {
+    expect(await readCapped(stream(5, 5), 100, 8)).toBeNull();
+    expect(await readCapped(stream(5, 5), 8)).toBeNull();
+  });
+  it("treats a shorter body than declared as not received", async () => {
+    expect(await readCapped(stream(3), 100, 7)).toBeNull();
+  });
+  it("collects chunks when the size is unknown", async () => {
+    expect(Array.from((await readCapped(stream(2, 1), 100))!)).toEqual([1, 1, 2]);
   });
 });
 

@@ -709,6 +709,19 @@ assert.equal((await (await fetch(`${MOCK}/__mock/stats`)).json()).videoUploads, 
 await mom.getByText("저장", { exact: true }).click();
 await mom.getByRole("heading", { name: "재료", exact: true }).waitFor();
 await mom.getByLabel("뒤로").click();
+// 장면을 하나라도 빼면(보이기 싫은 장면일 수 있다) 영상 전체를 보내지 않는다
+await mom.getByRole("button", { name: "레시피 추가" }).click();
+await mom.getByTestId("open-import").click();
+await mom.getByRole("tab", { name: "캡션·사진" }).click();
+await mom.getByTestId("import-video").setInputFiles(videoPath);
+await mom.getByLabel("영상 장면 2 빼기").waitFor({ timeout: 30000 });
+await mom.getByLabel("영상 장면 1 빼기").click();
+await mom.getByText("정리하기", { exact: true }).click();
+await mom.getByText("레시피 확인·수정").waitFor({ timeout: 15000 });
+assert.equal((await (await fetch(`${MOCK}/__mock/stats`)).json()).videoUploads, uploadsBefore, "장면을 빼면 영상을 따로 올리지 않는다");
+await mom.getByText("저장", { exact: true }).click();
+await mom.getByRole("heading", { name: "재료", exact: true }).waitFor();
+await mom.getByLabel("뒤로").click();
 await fetch(`${MOCK}/__mock/gemini`, { method: "POST", body: JSON.stringify({ mode: "off" }) });
 
 // 캡션이 짧은 인스타 릴스 링크: 앱이 서버를 거쳐 영상을 받아 장면을 뽑아 정리한다 (방금 녹화한 영상을 릴스 대신 쓴다)

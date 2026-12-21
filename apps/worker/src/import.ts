@@ -224,7 +224,8 @@ export async function readCapped(body: ReadableStream<Uint8Array>, max: number, 
       n += value.byteLength;
     }
   } finally { reader.releaseLock(); }
-  if (fixed) return n === fixed.byteLength ? fixed : fixed.subarray(0, n);
+  // 말한 크기보다 덜 왔으면 끝까지 받지 못한 것
+  if (fixed) return n === fixed.byteLength ? fixed : null;
   const out = new Uint8Array(n);
   let o = 0;
   for (const c of chunks) { out.set(c, o); o += c.byteLength; }

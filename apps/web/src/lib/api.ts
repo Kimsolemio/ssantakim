@@ -59,8 +59,11 @@ export async function callWorkerBlob(path: string, body: unknown, signal?: Abort
  * 못 보는 서버에 큰 영상을 올렸다가 거절당하지 않게 올리기 전에 묻는다
  */
 let videoAi: Promise<boolean> | null = null;
+/** "못 본다"는 답은 잠깐만 믿는다 (앱을 켜 둔 채 서버에 키를 넣어도 몇 분 뒤 다시 묻게) */
+let videoAiNoUntil = 0;
 export function videoAiAvailable(): Promise<boolean> {
   if (isDemo || !workerConfigured) return Promise.resolve(false);
+  if (videoAiNoUntil && Date.now() > videoAiNoUntil) { videoAi = null; videoAiNoUntil = 0; }
   videoAi ??= (async () => {
     // AbortSignal.timeout 은 iOS 16 미만에 없어 직접 끊는다
     const ctrl = new AbortController();
@@ -68,7 +71,9 @@ export function videoAiAvailable(): Promise<boolean> {
     try {
       const r = await fetch(`${workerUrl}/health`, { signal: ctrl.signal });
       const j = (await r.json()) as { configured?: { gemini?: boolean } };
-      return j.configured?.gemini === true;
+      const ok = j.configured?.gemini === true;
+      if (!ok) videoAiNoUntil = Date.now() + 2 * 60_000;
+      return ok;
     } catch {
       videoAi = null; // 다음에 다시 묻는다
       return false;
@@ -77,7 +82,7 @@ export function videoAiAvailable(): Promise<boolean> {
   return videoAi;
 }
 /** 서버가 못 본다고 답했을 때 (no_video_ai) 다시 올리지 않게 */
-export function noVideoAi() { videoAi = Promise.resolve(false); }
+export function noVideoAi() { videoAi = Promise.resolve(false); videoAiNoUntil = Date.now() + 2 * 60_000; }
 
 /**
  * 파일을 그대로 올리는 Worker 호출 (예: 레시피 영상). 함께 보낼 짧은 값은 주소 뒤 query 로.

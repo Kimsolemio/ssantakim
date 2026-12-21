@@ -35,8 +35,8 @@ export function geminiProvider(opts: { apiKey: string; model?: string; fetch?: t
       };
       let res: Response;
       try {
-        // 영상(파일)을 보는 답은 1분 가까이 걸리기도 한다. 그보다 오래 멈추면 끊는다
-        res = await doFetch(url, { method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": opts.apiKey }, body: JSON.stringify(body), signal: AbortSignal.timeout(120_000) });
+        // 영상(올린 파일·긴 유튜브)을 보는 답은 몇 분 걸리기도 한다. 그보다 오래 멈추면 끊는다
+        res = await doFetch(url, { method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": opts.apiKey }, body: JSON.stringify(body), signal: AbortSignal.timeout(240_000) });
       } catch (e) {
         throw new GenerationError(`AI 서버에 연결하지 못했습니다: ${e instanceof Error ? e.message : String(e)}`, 502);
       }
