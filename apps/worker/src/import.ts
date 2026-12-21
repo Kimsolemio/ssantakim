@@ -1,10 +1,10 @@
 import { ImportResult, importResultJsonSchema, type RecipeSource } from "@cook/shared";
 import { GenerationError, lazyFetch, selectProvider, type AiEnv, type AiPart, type AiProvider, type ImageMediaType, type ProviderName } from "./ai";
-import { geminiProvider, geminiUploadVideo } from "./ai/gemini";
+import { geminiProvider, geminiUploadVideo, geminiVideoType } from "./ai/gemini";
 import { IMPORT_SYSTEM_PROMPT, PAGE_READ_PROMPT } from "./prompts";
 import { parseAiJson } from "./recipe";
 import {
-  fetchInstagramImage, fetchInstagramVideo, instagramBlocked as igBlockedNow, instagramPost, instagramShortcode, isInstagramShare,
+  fetchInstagramImage, fetchInstagramVideo, instagramBlocked as igBlockedNow, instagramPost, instagramShortcode, isInstagramShare, MAX_VIDEO,
   markInstagramBlocked, recallInstagramVideo, rememberInstagramVideo, resolveInstagramUrl,
 } from "./instagram";
 import {
@@ -201,8 +201,35 @@ export async function importFromUrl(env: ImportEnv, rawUrl: string, f: typeof fe
 /** 영상을 통째로 볼 때의 부탁 (말소리 + 화면 글자 + 보이는 재료·동작) */
 const VIDEO_READ_PROMPT = `캡션에 레시피가 없어서 영상을 직접 봐야 해요. 영상의 말소리(내레이션·설명)를 받아 적듯 듣고, 화면 글자·자막과 보이는 재료·동작까지 함께 써서 재료와 조리 순서를 정리해 주세요. 말이나 화면 글자로 나온 양은 그대로 옮기고, 보이기만 하는 양은 크기로 어림해 note에 "추정"이라고 적어 주세요. 영상에 없는 재료·단계는 넣지 마세요. 말소리에도 화면에도 레시피가 없고 요리하는 과정도 보이지 않으면(먹는 모습·식당·완성된 음식만) hasRecipe false 로 두세요.`;
 
-/** 서버가 한 번에 받는 영상 크기 (화면 녹화 1~2분이면 충분하다) */
-export const MAX_UPLOAD_VIDEO = 60_000_000;
+/**
+ * 서버가 한 번에 받는 영상 크기. Worker 메모리(128MB) 안에서 한 벌만 들고 있도록 50MB까지.
+ * 더 큰 화면 녹화는 앱이 올리지 않고 장면 사진으로 본다 (앱의 MAX_VIDEO_UPLOAD 와 같은 값)
+ */
+export const MAX_UPLOAD_VIDEO = 50_000_000;
+
+/**
+ * 흐름을 끝까지 읽되 max 를 넘으면 바로 끊고 null. 길이(expected)를 알면 그 크기로 한 번만 잡아 복사본을 만들지 않는다
+ */
+export async function readCapped(body: ReadableStream<Uint8Array>, max: number, expected?: number | null): Promise<Uint8Array | null> {
+  const reader = body.getReader();
+  const fixed = expected != null && expected > 0 && expected <= max ? new Uint8Array(expected) : null;
+  const chunks: Uint8Array[] = [];
+  let n = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (n + value.byteLength > (fixed ? fixed.byteLength : max)) { await reader.cancel().catch(() => {}); return null; }
+      if (fixed) fixed.set(value, n); else chunks.push(value);
+      n += value.byteLength;
+    }
+  } finally { reader.releaseLock(); }
+  if (fixed) return n === fixed.byteLength ? fixed : fixed.subarray(0, n);
+  const out = new Uint8Array(n);
+  let o = 0;
+  for (const c of chunks) { out.set(c, o); o += c.byteLength; }
+  return out;
+}
 
 /**
  * 영상 하나를 Gemini에 통째로 보여 레시피를 찾는다: 말소리를 받아 적고, 화면 글자·자막과 동작을 함께 본다.
@@ -212,7 +239,9 @@ async function watchVideo(
   env: ImportEnv, video: { bytes: Uint8Array; type: string }, intro: string, source: RecipeSource, via: ImportVia, f: typeof fetch,
 ): Promise<ImportResponse | null> {
   if (!env.GEMINI_API_KEY) return null;
-  const file = await geminiUploadVideo(env.GEMINI_API_KEY, video.bytes, video.type, f);
+  const type = geminiVideoType(video.type);
+  if (!type) throw new GenerationError("이 영상 형식은 AI가 읽지 못해요", 415, "video_type");
+  const file = await geminiUploadVideo(env.GEMINI_API_KEY, video.bytes, type, f);
   try {
     const gem = geminiProvider({ apiKey: env.GEMINI_API_KEY, model: env.GEMINI_MODEL, fetch: f });
     return await runImport(gem, [{ type: "file", uri: file.uri, mediaType: file.mediaType }, { type: "text", text: `${intro}\n\n${VIDEO_READ_PROMPT}` }], source, via);
@@ -262,8 +291,8 @@ async function importInstagram(env: ImportEnv, rawUrl: string, f: typeof fetch):
       if (env.GEMINI_API_KEY && post.video) {
         try {
           const v = await fetchInstagramVideo(post.video, f);
-          if (v) {
-            const bytes = new Uint8Array(await new Response(v.body).arrayBuffer());
+          const bytes = v ? await readCapped(v.body, MAX_VIDEO, v.length) : null;
+          if (v && bytes) {
             const intro = `${header}${post.caption ? `\n\n캡션(짧음):\n${post.caption}` : ""}`;
             const watched = await watchVideo(env, { bytes, type: v.type }, intro, source, "instagram_video", f);
             console.log(JSON.stringify({ route: "instagram", step: "video", bytes: bytes.byteLength, hasRecipe: !!watched?.result.hasRecipe }));

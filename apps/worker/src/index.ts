@@ -5,7 +5,8 @@ import { selectProvider, describeAi, GenerationError, type AiEnv } from "./ai";
 import { generateRecipe } from "./recipe";
 import { scanReceipt } from "./receipt";
 import { normalizeNames } from "./normalize";
-import { importFromUrl, importFromText, importFromVideo, instagramVideo, precheckImportUrl, MAX_UPLOAD_VIDEO } from "./import";
+import { importFromUrl, importFromText, importFromVideo, instagramVideo, precheckImportUrl, readCapped, MAX_UPLOAD_VIDEO } from "./import";
+import { geminiVideoType } from "./ai/gemini";
 import { suggestMenus } from "./suggest";
 import { adaptRecipe, askChef, suggestSubstitutes } from "./assist";
 import { checkAllowed, chargeUsage, refundUsage, usageToday, allowList, GuardError, type GuardEnv } from "./guard";
@@ -275,22 +276,33 @@ async function handle(request: Request, env: Env): Promise<Response> {
     }
 
     // 앱이 올린 영상 파일 그대로 (화면 녹화·저장한 릴스): Gemini가 말소리와 화면 글자를 함께 읽는다.
-    // 본문은 영상 자체, 함께 붙여 넣은 글과 주소는 ?text=&url= 로 받는다. Gemini 키가 없으면 501 no_video_ai (앱은 장면 사진으로 본다)
+    // 본문은 영상 자체, 함께 붙여 넣은 글과 주소는 ?text=&url= 로 받는다. Gemini 키가 없으면 501 no_video_ai (앱은 장면 사진으로 본다).
+    // 본문을 읽기 전에 크기·형식·1분 한도·하루 사용량을 먼저 본다 (큰 영상을 받아 놓고 거절하지 않게)
     if (url.pathname === "/import/video" && request.method === "POST") {
       const user = await authenticate(request, env);
       if (!env.GEMINI_API_KEY) throw new HttpError(501, "영상을 소리까지 읽으려면 AI 서버에 Gemini 키가 필요해요", "no_video_ai");
-      const type = (request.headers.get("Content-Type") ?? "").split(";")[0].trim().toLowerCase();
-      if (!type.startsWith("video/")) throw new HttpError(415, "영상 파일만 받을 수 있어요");
-      const len = Number(request.headers.get("Content-Length") ?? "0");
+      const type = geminiVideoType(request.headers.get("Content-Type"));
+      if (!type) throw new HttpError(415, "이 영상 형식은 AI가 읽지 못해요", "video_type");
+      const lenHeader = request.headers.get("Content-Length");
+      const len = lenHeader ? Number(lenHeader) : NaN;
+      if (!Number.isFinite(len) || len < 0) throw new HttpError(411, "영상 크기를 알 수 없어요", "video_length");
       if (len > MAX_UPLOAD_VIDEO) throw new HttpError(413, "영상이 너무 커요. 1~2분으로 잘라 올려 주세요", "video_too_big");
+      if (len < 1000) throw new HttpError(400, "영상이 비어 있어요");
+      if (env.AI_LIMIT && !(await env.AI_LIMIT.limit({ key: `video:${user.uid}` })).success) throw new HttpError(429, "너무 자주 요청했어요. 1분 뒤에 다시 해 주세요", "rate_limited");
       const text = (url.searchParams.get("text") ?? "").slice(0, 8000) || null;
       const link = (url.searchParams.get("url") ?? "").slice(0, 2000) || null;
-      const bytes = new Uint8Array(await request.arrayBuffer());
-      if (bytes.byteLength > MAX_UPLOAD_VIDEO) throw new HttpError(413, "영상이 너무 커요. 1~2분으로 잘라 올려 주세요", "video_too_big");
-      if (bytes.byteLength < 1000) throw new HttpError(400, "영상이 비어 있어요");
       const charged = await chargeUsage(env, user.uid, "/import/video", Date.now());
       ctx.refund = () => refundUsage(env, user.uid, charged);
-      const r = await importFromVideo(env, { bytes, type }, { text, url: link });
+      const bytes = request.body ? await readCapped(request.body, MAX_UPLOAD_VIDEO, len) : null;
+      if (!bytes || bytes.byteLength < 1000) throw new HttpError(400, "영상을 끝까지 받지 못했어요");
+      let r;
+      try {
+        r = await importFromVideo(env, { bytes, type }, { text, url: link });
+      } catch (e) {
+        // 여기서 실패하면 앱이 장면 사진으로 다시 묻고 그때 사용량을 쓴다: 한 번 시도에 두 번 차감하지 않게 늘 돌려준다
+        if (e instanceof GenerationError) e.billed = false;
+        throw e;
+      }
       console.log(JSON.stringify({ route: "import/video", uid: user.uid, bytes: bytes.byteLength, via: r.via, hasRecipe: r.result.hasRecipe, provider: r.provider }));
       return json(r, 200, cors);
     }

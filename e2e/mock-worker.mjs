@@ -48,11 +48,17 @@ const receiptItems = [
 const minusDays = (d, n) => { const [y, m, dd] = d.split("-").map(Number); const t = new Date(y, m - 1, dd - n); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}`; };
 
 let calls = 0;
+/** 영상을 통째로 보기(Gemini) 흉내: off(키 없음) | on | quota(Gemini 무료 한도) — /__mock/gemini 로 바꾼다 */
+let gemini = "off";
+let videoUploads = 0;
 createServer((req, res) => {
   const cors = { "Access-Control-Allow-Origin": req.headers.origin ?? "*", "Access-Control-Allow-Headers": "Content-Type,Authorization,X-Family-Id", "Access-Control-Allow-Methods": "GET,POST,OPTIONS" };
   if (req.method === "OPTIONS") { res.writeHead(204, cors); return res.end(); }
-  if (req.url === "/health") { res.writeHead(200, { ...cors, "content-type": "application/json" }); return res.end(JSON.stringify({ ok: true, ai: { provider: process.env.MOCK_PROVIDER ?? "claude", model: "mock", fastModel: "mock-fast", webSearch: true }, configured: { gemini: false } })); }
-  let body = ""; req.on("data", (c) => (body += c)); req.on("end", () => {
+  if (req.url === "/health") { res.writeHead(200, { ...cors, "content-type": "application/json" }); return res.end(JSON.stringify({ ok: true, ai: { provider: process.env.MOCK_PROVIDER ?? "claude", model: "mock", fastModel: "mock-fast", webSearch: true }, configured: { gemini: gemini !== "off" } })); }
+  let body = "", size = 0; req.on("data", (c) => { body += c; size += c.length; }); req.on("end", () => {
+    if (req.url === "/__mock/gemini") { gemini = JSON.parse(body || "{}").mode ?? "off"; res.writeHead(204, cors); return res.end(); }
+    if (req.url === "/__mock/reset") { gemini = "off"; videoUploads = 0; res.writeHead(204, cors); return res.end(); }
+    if (req.url === "/__mock/stats") { res.writeHead(200, { ...cors, "content-type": "application/json" }); return res.end(JSON.stringify({ videoUploads })); }
     const auth = req.headers.authorization ?? "";
     if (!auth.startsWith("Bearer ") || auth.length < 40) { res.writeHead(401, { ...cors, "content-type": "application/json" }); return res.end(JSON.stringify({ error: "로그인이 필요합니다" })); }
     if (req.url === "/recipe") {
@@ -64,6 +70,19 @@ createServer((req, res) => {
         ...(b.research ? { source: { type: "generated", refs: [{ url: "https://www.10000recipe.com/recipe/1", title: "참고 레시피 (mock)" }] } } : {}) };
       setTimeout(() => { res.writeHead(200, { ...cors, "content-type": "application/json" }); res.end(JSON.stringify({ recipe: r, model: "mock", usage: { input: 1, output: 1 } })); }, 800);
       return;
+    }
+    // 올린 영상을 통째로 (소리까지): 본문은 영상 그대로, 함께 붙여 넣은 글은 ?text=
+    if (req.url.startsWith("/import/video")) {
+      videoUploads++;
+      const q = new URL(req.url, "http://x").searchParams;
+      const type = String(req.headers["content-type"] ?? "");
+      const sizeOk = Number(req.headers["content-length"]) === size && size > 1000;
+      console.log("mock /import/video", JSON.stringify({ gemini, type, size, sizeOk, text: q.get("text") }));
+      const send = (status, data) => { res.writeHead(status, { ...cors, "content-type": "application/json" }); res.end(JSON.stringify(data)); };
+      if (gemini === "off") return send(501, { error: "영상을 소리까지 읽으려면 AI 서버에 Gemini 키가 필요해요", code: "no_video_ai" });
+      if (gemini === "quota") return send(429, { error: "무료 사용량 한도에 걸렸습니다", code: "ai_quota" });
+      const title = `영상 통째로 ${type} ${sizeOk ? "크기맞음" : "크기다름"} ${q.get("text") ?? "글없음"}`;
+      return setTimeout(() => send(200, { result: { hasRecipe: true, reason: "", dishName: "떡볶이", recipe: { ...recipe, title, servingsBase: 2, source: { type: "text" } } }, via: "video", provider: "gemini", model: "mock" }), 700);
     }
     // 인스타 릴스 영상: 앱이 받아 장면을 뽑는다
     if (req.url === "/import/instagram-video") {

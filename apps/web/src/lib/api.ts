@@ -55,6 +55,31 @@ export async function callWorkerBlob(path: string, body: unknown, signal?: Abort
 }
 
 /**
+ * 서버가 영상을 통째로(소리까지) 볼 수 있는지 (AI 서버에 Gemini 키가 있는지). 한 번 물어 기억하고, 모르면 false (장면 사진으로).
+ * 못 보는 서버에 큰 영상을 올렸다가 거절당하지 않게 올리기 전에 묻는다
+ */
+let videoAi: Promise<boolean> | null = null;
+export function videoAiAvailable(): Promise<boolean> {
+  if (isDemo || !workerConfigured) return Promise.resolve(false);
+  videoAi ??= (async () => {
+    // AbortSignal.timeout 은 iOS 16 미만에 없어 직접 끊는다
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 5000);
+    try {
+      const r = await fetch(`${workerUrl}/health`, { signal: ctrl.signal });
+      const j = (await r.json()) as { configured?: { gemini?: boolean } };
+      return j.configured?.gemini === true;
+    } catch {
+      videoAi = null; // 다음에 다시 묻는다
+      return false;
+    } finally { clearTimeout(timer); }
+  })();
+  return videoAi;
+}
+/** 서버가 못 본다고 답했을 때 (no_video_ai) 다시 올리지 않게 */
+export function noVideoAi() { videoAi = Promise.resolve(false); }
+
+/**
  * 파일을 그대로 올리는 Worker 호출 (예: 레시피 영상). 함께 보낼 짧은 값은 주소 뒤 query 로.
  * 체험판은 올리지 않고 no_video_ai 로 끝나, 화면은 예전처럼 장면 사진으로 본다
  */

@@ -8,7 +8,7 @@ import { Banner } from "../../components/ui/Banner";
 import { Field, TextArea, TextField, inputBase } from "../../components/ui/Field";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { AiProgress } from "../../components/ui/Ai";
-import { callWorker, callWorkerBlob, uploadWorker, workerConfigured, ApiError } from "../../lib/api";
+import { callWorker, callWorkerBlob, noVideoAi, uploadWorker, videoAiAvailable, workerConfigured, ApiError } from "../../lib/api";
 import { prepareImage, type PreparedImage } from "../../lib/image";
 import { extractFrames } from "../../lib/videoFrames";
 import type { SharedPayload } from "../../lib/share";
@@ -39,6 +39,12 @@ const PASTE_STEPS = ["글과 사진을 읽는 중…", "레시피를 찾는 중�
 /** 인스타 릴스 영상을 받아 장면을 보는 동안 */
 const REEL_STEPS = ["영상을 받는 중…", "장면을 고르는 중…", "재료와 순서를 정리하는 중…"];
 const REEL_NOTE = "인스타 영상 장면을 보고 정리했어요";
+/** 서버가 통째로 받는 영상 크기 (Worker의 MAX_UPLOAD_VIDEO 와 같은 값). 더 크면 올리지 않고 장면 사진으로 */
+const MAX_VIDEO_UPLOAD = 50_000_000;
+/** 영상과 함께 주소 뒤에 붙여 보내는 글의 길이 (주소가 너무 길면 서버가 받지 않는다) */
+const VIDEO_TEXT_MAX = 1000;
+/** 우리 서버의 한도(1분·하루): 장면 사진으로 다시 물어도 같은 한도라 멈춘다. Gemini 무료 한도(ai_quota)는 장면 사진으로 넘어간다 */
+const OUR_LIMITS = new Set(["rate_limited", "daily_user", "daily_total"]);
 /** 올린 영상을 통째로(소리까지) 보는 동안 */
 const VIDEO_STEPS = ["영상을 올리는 중…", "말소리와 화면 글자를 읽는 중…", "재료와 순서를 정리하는 중…"];
 const TO_PASTE: Info = { title: "캡션을 붙여넣거나 스크린샷을 올려 주세요" };
@@ -80,8 +86,11 @@ export function ImportSheet({ initial, onClose, onResult, onMakeWithAi }: Props)
   const [info, setInfo] = useState<Info | null>(null);
   /** 동영상에서 장면을 뽑는 중 */
   const [framing, setFraming] = useState(false);
-  /** 마지막으로 올린 영상 파일 (서버에 Gemini가 있으면 장면 사진 대신 영상을 통째로 보내 소리까지 읽는다) */
-  const [videoFile, setVideoFile] = useState<File | null>(null);
+  /**
+   * 마지막으로 올린 영상 파일과 그 영상에서 뽑은 장면들 (서버에 Gemini가 있으면 장면 사진 대신 영상을 통째로 보내 소리까지 읽는다).
+   * 칸에 그 영상의 장면만 있을 때만 쓴다 (사진을 더 넣었거나 다른 영상도 올렸으면 장면 사진으로 한꺼번에)
+   */
+  const [video, setVideo] = useState<{ file: File; frames: Set<string> } | null>(null);
   const [miss, setMiss] = useState<ImportResult | null>(null);
   /** 진행 문구를 바꿔 보일 때 (인스타 릴스 영상 보기) */
   const [steps, setSteps] = useState<string[] | null>(null);
@@ -178,22 +187,28 @@ export function ImportSheet({ initial, onClose, onResult, onMakeWithAi }: Props)
     setBusy(true); clearNotes(); setSteps(VIDEO_STEPS);
     const ctl = new AbortController();
     abort.current = ctl;
+    let next = false;
     try {
-      return await uploadWorker<ImportResponse>("/import/video", file, { text: text.trim(), url: url.trim() }, ctl.signal);
+      return await uploadWorker<ImportResponse>("/import/video", file, { text: text.trim().slice(0, VIDEO_TEXT_MAX), url: url.trim().slice(0, 2000) }, ctl.signal);
     } catch (e) {
       if (ctl.signal.aborted || !alive.current) return null;
-      const stop = e instanceof ApiError && (e.code === "offline" || e.status === 429 || e.status === 401);
+      const stop = e instanceof ApiError && (e.code === "offline" || e.status === 401 || (e.status === 429 && OUR_LIMITS.has(e.code ?? "")));
       if (stop) { setErr(e.message); return null; }
+      if (e instanceof ApiError && e.code === "no_video_ai") noVideoAi();
+      next = true;
       return undefined;
     } finally {
-      if (alive.current) { setBusy(false); setSteps(null); }
+      // 장면 사진으로 이어 가면 진행 화면을 그대로 둔다 (입력 화면이 잠깐 비치지 않게)
+      if (alive.current) { setSteps(null); if (!next) setBusy(false); }
     }
   };
 
   const importPaste = async () => {
-    // 영상을 올렸으면 먼저 영상을 통째로 (소리까지). 서버가 못 보면 아래의 장면 사진으로
-    if (videoFile && images.some((i) => i.frame)) {
-      const r = await importVideo(videoFile);
+    // 이 영상의 장면만 올렸으면 먼저 영상을 통째로 (소리까지). 서버가 못 보면 아래의 장면 사진으로
+    const onlyThisVideo = !!video && images.length > 0 && images.every((i) => video.frames.has(i.previewUrl));
+    if (video && onlyThisVideo && video.file.size <= MAX_VIDEO_UPLOAD && (setBusy(true), await videoAiAvailable())) {
+      if (!alive.current) return;
+      const r = await importVideo(video.file);
       if (r === null) return;
       if (r) { handle(r); return; }
     }
@@ -235,7 +250,7 @@ export function ImportSheet({ initial, onClose, onResult, onMakeWithAi }: Props)
       const frames = await extractFrames(file, Math.min(VIDEO_FRAMES, MAX_IMAGES - imagesRef.current.length));
       if (!alive.current) { frames.forEach((i) => URL.revokeObjectURL(i.previewUrl)); return; }
       addShots(frames.map((f) => ({ ...f, frame: true })));
-      setVideoFile(file);
+      setVideo({ file, frames: new Set(frames.map((f) => f.previewUrl)) });
       setMiss(null); setInfo(null);
     } catch (e) { if (alive.current) setErr(e instanceof Error ? e.message : "영상을 처리하지 못했어요"); }
     finally { if (alive.current) setFraming(false); if (videoRef.current) videoRef.current.value = ""; }

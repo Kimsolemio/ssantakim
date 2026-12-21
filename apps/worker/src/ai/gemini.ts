@@ -35,7 +35,8 @@ export function geminiProvider(opts: { apiKey: string; model?: string; fetch?: t
       };
       let res: Response;
       try {
-        res = await doFetch(url, { method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": opts.apiKey }, body: JSON.stringify(body) });
+        // 영상(파일)을 보는 답은 1분 가까이 걸리기도 한다. 그보다 오래 멈추면 끊는다
+        res = await doFetch(url, { method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": opts.apiKey }, body: JSON.stringify(body), signal: AbortSignal.timeout(120_000) });
       } catch (e) {
         throw new GenerationError(`AI 서버에 연결하지 못했습니다: ${e instanceof Error ? e.message : String(e)}`, 502);
       }
@@ -45,7 +46,7 @@ export function geminiProvider(opts: { apiKey: string; model?: string; fetch?: t
       if (!res.ok) {
         const status = data.error?.status ?? "", msg = data.error?.message ?? res.statusText;
         if (res.status === 400 && /API key/i.test(msg)) throw new GenerationError("AI API 키가 올바르지 않습니다 (Worker 설정 확인)", 502);
-        if (res.status === 429 || status === "RESOURCE_EXHAUSTED") throw new GenerationError("무료 사용량 한도에 걸렸습니다. 1분 뒤 다시 시도하세요 (하루 한도면 내일)", 429);
+        if (res.status === 429 || status === "RESOURCE_EXHAUSTED") throw new GenerationError("무료 사용량 한도에 걸렸습니다. 1분 뒤 다시 시도하세요 (하루 한도면 내일)", 429, "ai_quota");
         if (res.status === 404) throw new GenerationError(`AI 모델을 찾을 수 없습니다: ${model} (GEMINI_MODEL 확인)`, 502);
         throw new GenerationError(`AI 호출 실패 (${res.status}): ${msg}`, 502);
       }
@@ -63,14 +64,42 @@ export function geminiProvider(opts: { apiKey: string; model?: string; fetch?: t
 }
 
 const GEMINI_API = "https://generativelanguage.googleapis.com";
+const GEMINI_HOST = "generativelanguage.googleapis.com";
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /**
+ * Gemini가 받는 영상 형식으로 맞춘다 (모르는 형식이면 null). 아이폰 화면 녹화는 video/quicktime 으로 오는데 Gemini 이름은 video/mov
+ */
+export function geminiVideoType(raw: string | null | undefined): string | null {
+  const t = (raw ?? "").split(";")[0].trim().toLowerCase();
+  const alias: Record<string, string> = {
+    "video/quicktime": "video/mov", "video/x-msvideo": "video/avi", "video/x-ms-wmv": "video/wmv", "video/3gpp2": "video/3gpp",
+  };
+  const ok = new Set(["video/mp4", "video/mpeg", "video/mov", "video/avi", "video/x-flv", "video/mpg", "video/webm", "video/wmv", "video/3gpp"]);
+  const n = alias[t] ?? t;
+  return ok.has(n) ? n : null;
+}
+
+/** Gemini 파일 이름 (files/영문숫자). 이 모양일 때만 확인·삭제 주소를 만든다 */
+const FILE_NAME = /^files\/[a-z0-9_-]{1,100}$/i;
+
+/** 올린 파일 지우기 (실패해도 48시간 뒤 저절로 지워진다). 오래 기다리지 않는다 */
+async function removeFile(apiKey: string, name: string, f: typeof fetch): Promise<void> {
+  if (!FILE_NAME.test(name)) return;
+  try {
+    const r = await f(`${GEMINI_API}/v1beta/${name}`, { method: "DELETE", headers: { "x-goog-api-key": apiKey }, redirect: "manual", signal: AbortSignal.timeout(5_000) });
+    void r.body?.cancel();
+  } catch { /* 48시간 뒤 저절로 지워진다 */ }
+}
+
+/**
  * 영상을 Gemini Files API 에 올리고 읽을 준비가 될 때까지 기다린다 (보통 몇 초).
- * base64 로 바꾸지 않고 그대로 올려 무료 요금제 CPU 한도 안에 든다. 파일은 48시간 뒤 저절로 지워지지만 다 쓰면 remove 로 바로 지운다
+ * base64 로 바꾸지 않고 그대로 올려 무료 요금제 CPU 한도 안에 든다. 다 쓰면 remove 로 바로 지우고, 준비에 실패해도 지운다.
+ * 키는 Gemini 서버(https)에만 보낸다: 올릴 주소를 확인하고, 다른 곳으로 넘기는 응답(redirect)은 따라가지 않는다.
+ * mediaType 은 geminiVideoType 으로 맞춘 값
  */
 export async function geminiUploadVideo(
-  apiKey: string, bytes: Uint8Array, mediaType: string, f: typeof fetch = lazyFetch,
+  apiKey: string, bytes: Uint8Array, mediaType: string, f: typeof fetch = lazyFetch, pollMs = 2000,
 ): Promise<{ uri: string; mediaType: string; remove: () => Promise<void> }> {
   const start = await f(`${GEMINI_API}/upload/v1beta/files`, {
     method: "POST",
@@ -79,33 +108,39 @@ export async function geminiUploadVideo(
       "X-Goog-Upload-Header-Content-Length": String(bytes.byteLength), "X-Goog-Upload-Header-Content-Type": mediaType, "Content-Type": "application/json",
     },
     body: JSON.stringify({ file: { display_name: "recipe-video" } }),
+    redirect: "manual",
     signal: AbortSignal.timeout(15_000),
   });
   const uploadUrl = start.headers.get("x-goog-upload-url");
   void start.body?.cancel();
-  let host = "";
-  try { host = new URL(uploadUrl ?? "").hostname; } catch { /* 주소 없음 */ }
+  let target: URL | null = null;
+  try { target = new URL(uploadUrl ?? ""); } catch { /* 주소 없음 */ }
   // 올릴 곳은 Gemini 서버여야 한다 (키를 다른 곳에 보내지 않게)
-  if (!start.ok || !uploadUrl || host !== "generativelanguage.googleapis.com") throw new GenerationError(`영상을 AI에 올리지 못했어요 (${start.status})`, 502);
-  const up = await f(uploadUrl, {
+  if (!start.ok || !target || target.protocol !== "https:" || target.hostname !== GEMINI_HOST) throw new GenerationError(`영상을 AI에 올리지 못했어요 (${start.status})`, 502);
+  const up = await f(target.toString(), {
     method: "POST",
     headers: { "x-goog-api-key": apiKey, "X-Goog-Upload-Offset": "0", "X-Goog-Upload-Command": "upload, finalize" },
     body: bytes,
+    redirect: "manual",
     signal: AbortSignal.timeout(60_000),
   });
-  if (!up.ok) throw new GenerationError(`영상을 AI에 올리지 못했어요 (${up.status})`, 502);
+  if (!up.ok) { void up.body?.cancel(); throw new GenerationError(`영상을 AI에 올리지 못했어요 (${up.status})`, 502); }
   type GeminiFile = { name?: string; uri?: string; state?: string };
-  let file = ((await up.json()) as { file?: GeminiFile }).file;
-  for (let i = 0; file?.state === "PROCESSING" && i < 30; i++) {
-    await sleep(2000);
-    const r = await f(`${GEMINI_API}/v1beta/${file.name}`, { headers: { "x-goog-api-key": apiKey }, signal: AbortSignal.timeout(10_000) });
-    if (r.ok) file = (await r.json()) as GeminiFile;
-    else void r.body?.cancel();
+  let file: GeminiFile | undefined;
+  try { file = ((await up.json()) as { file?: GeminiFile }).file; } catch { /* 아래에서 실패로 */ }
+  const name = file?.name ?? "";
+  if (!FILE_NAME.test(name)) throw new GenerationError("AI가 영상을 준비하지 못했어요", 502);
+  try {
+    for (let i = 0; file?.state === "PROCESSING" && i < 30; i++) {
+      await sleep(pollMs);
+      const r = await f(`${GEMINI_API}/v1beta/${name}`, { headers: { "x-goog-api-key": apiKey }, redirect: "manual", signal: AbortSignal.timeout(10_000) });
+      if (r.ok) file = (await r.json()) as GeminiFile;
+      else void r.body?.cancel();
+    }
+  } catch { /* 아래에서 실패로 */ }
+  if (file?.state !== "ACTIVE" || !file.uri) {
+    await removeFile(apiKey, name, f);
+    throw new GenerationError("AI가 영상을 준비하지 못했어요", 502);
   }
-  if (file?.state !== "ACTIVE" || !file.uri || !file.name) throw new GenerationError("AI가 영상을 준비하지 못했어요", 502);
-  const name = file.name;
-  return {
-    uri: file.uri, mediaType,
-    remove: async () => { try { const r = await f(`${GEMINI_API}/v1beta/${name}`, { method: "DELETE", headers: { "x-goog-api-key": apiKey } }); void r.body?.cancel(); } catch { /* 48시간 뒤 저절로 지워진다 */ } },
-  };
+  return { uri: file.uri, mediaType, remove: () => removeFile(apiKey, name, f) };
 }

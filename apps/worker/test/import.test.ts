@@ -2,10 +2,11 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import handler, { type Env } from "../src/index";
 import { makeSigner, PROJECT, SAMPLE_RECIPE, FAKE_IMAGE, jsonResponse, claudeMessage } from "./helpers";
 import { resetInstagramBlock } from "../src/instagram";
+import { geminiUploadVideo, geminiVideoType } from "../src/ai/gemini";
 
 let signer: Awaited<ReturnType<typeof makeSigner>>;
 let token: string;
-type Call = { url: string; headers: Headers; body: any };
+type Call = { url: string; headers: Headers; body: any; redirect: RequestRedirect; method: string };
 
 /** 외부 요청을 주소별로 가짜 응답 */
 function stub(routes: { match: (u: string) => boolean; reply: (c: Call) => Response }[]) {
@@ -15,7 +16,7 @@ function stub(routes: { match: (u: string) => boolean; reply: (c: Call) => Respo
     if (req.url.startsWith("https://www.googleapis.com/service_accounts/v1/jwk/")) return jsonResponse({ keys: signer.jwks }, 200, { "cache-control": "max-age=3600" });
     const text = req.method === "GET" ? "" : await req.text();
     let body: any = null; try { body = text ? JSON.parse(text) : null; } catch { body = text; }
-    const c = { url: req.url, headers: req.headers, body };
+    const c = { url: req.url, headers: req.headers, body, redirect: init?.redirect ?? "follow", method: req.method };
     calls.push(c);
     const r = routes.find((x) => x.match(req.url));
     return r ? r.reply(c) : new Response("not found", { status: 404 });
@@ -595,9 +596,18 @@ describe("영상을 통째로 보기 (Gemini: 말소리 + 화면 글자)", () =>
     expect(calls.some((c) => c.url.includes("evil.example.com"))).toBe(false);
   });
 
-  const upload = (bytes: number, query = "", e: Env = gEnv, type = "video/mp4") => handler.fetch!(new Request(`https://api.test/import/video${query}`, {
-    method: "POST", body: new Uint8Array(bytes), headers: { Origin: "http://localhost:5173", Authorization: `Bearer ${token}`, "Content-Type": type },
+  /** 휴대폰처럼 영상 크기(Content-Length)를 함께 보낸다. length: null 이면 빼고, 숫자면 그 값으로 */
+  const upload = (bytes: number, query = "", e: Env = gEnv, type = "video/mp4", length: number | null = bytes) => handler.fetch!(new Request(`https://api.test/import/video${query}`, {
+    method: "POST", body: new Uint8Array(bytes),
+    headers: { Origin: "http://localhost:5173", Authorization: `Bearer ${token}`, "Content-Type": type, ...(length == null ? {} : { "Content-Length": String(length) }) },
   }) as any, e, {} as any);
+  const withUsage = () => {
+    const m = new Map<string, string>();
+    const USAGE = { get: async (k: string) => m.get(k) ?? null, put: async (k: string, v: string) => { m.set(k, v); }, delete: async (k: string) => { m.delete(k); } } as unknown as KVNamespace;
+    const e = { ...gEnv, USAGE } as Env;
+    const usage = async () => (await (await handler.fetch!(new Request("https://api.test/usage", { headers: { Origin: "http://localhost:5173", Authorization: `Bearer ${token}` } }) as any, e, {} as any)).json() as any).today.used;
+    return { e, usage };
+  };
 
   it("reads an uploaded video with its sound, together with pasted text", async () => {
     const calls = stub(geminiFiles(found()));
@@ -623,5 +633,109 @@ describe("영상을 통째로 보기 (Gemini: 말소리 + 화면 글자)", () =>
     stub(geminiFiles(found()));
     expect((await upload(5000, "", gEnv, "image/jpeg")).status).toBe(415);
     expect((await upload(10)).status).toBe(400);
+  });
+
+  it("checks size and type before reading the video, without calling Gemini", async () => {
+    const calls = stub(geminiFiles(found()));
+    // 크기를 모르면 받지 않는다 (앱은 장면 사진으로)
+    expect((await upload(5000, "", gEnv, "video/mp4", null)).status).toBe(411);
+    // 50MB 넘으면 본문을 읽기 전에 거절
+    const big = await upload(5000, "", gEnv, "video/mp4", 50_000_001);
+    expect(big.status).toBe(413);
+    expect(await big.json()).toMatchObject({ code: "video_too_big" });
+    // Gemini가 못 읽는 형식
+    const mkv = await upload(5000, "", gEnv, "video/x-matroska");
+    expect(mkv.status).toBe(415);
+    expect(await mkv.json()).toMatchObject({ code: "video_type" });
+    // 말한 크기보다 더 오면 끊는다
+    expect((await upload(5000, "", gEnv, "video/mp4", 2000)).status).toBe(400);
+    expect(calls.some((c) => isGemini(c.url))).toBe(false);
+  });
+
+  it("sends an iPhone screen recording (video/quicktime) as video/mov", async () => {
+    const calls = stub(geminiFiles(found()));
+    expect((await upload(5000, "", gEnv, "video/quicktime")).status).toBe(200);
+    expect(calls.find((c) => c.url === "https://generativelanguage.googleapis.com/upload/v1beta/files")!.headers.get("x-goog-upload-header-content-type")).toBe("video/mov");
+    expect(calls.find((c) => c.url.includes(":generateContent"))!.body.contents[0].parts[0]).toEqual({ fileData: { fileUri: FILE, mimeType: "video/mov" } });
+  });
+
+  it("charges a found video once, and gives usage back when Gemini fails (the app then asks with frames)", async () => {
+    const { e, usage } = withUsage();
+    stub(geminiFiles(found()));
+    expect((await upload(5000, "", e)).status).toBe(200);
+    expect(await usage()).toBe(2);
+    // 거절(SAFETY)은 요금이 나간 실패지만, 앱이 장면 사진으로 다시 물으니 돌려준다
+    stub([
+      ...geminiFiles(found()).filter((r) => !r.match("https://x/:generateContent")),
+      { match: (u: string) => u.includes(":generateContent"), reply: () => jsonResponse({ candidates: [{ content: { parts: [] }, finishReason: "SAFETY" }] }) },
+    ]);
+    expect((await upload(5000, "", e)).status).toBe(422);
+    expect(await usage()).toBe(2);
+    // Gemini 무료 한도는 우리 한도와 다른 code 로 (앱은 장면 사진으로 넘어간다)
+    stub(geminiFiles(null));
+    const q = await upload(5000, "", e);
+    expect(q.status).toBe(429);
+    expect(await q.json()).toMatchObject({ code: "ai_quota" });
+    expect(await usage()).toBe(2);
+  });
+
+  it("only sends the key to Gemini over https and never follows redirects", async () => {
+    const calls = stub(geminiFiles(found()));
+    expect((await upload(5000)).status).toBe(200);
+    const gem = calls.filter((c) => isGemini(c.url));
+    expect(gem.length).toBeGreaterThanOrEqual(4);
+    expect(gem.filter((c) => !c.url.includes(":generateContent")).every((c) => c.redirect === "manual")).toBe(true);
+    // 올릴 주소가 http 면 올리지 않는다
+    const c2 = stub([{ match: (u: string) => u === "https://generativelanguage.googleapis.com/upload/v1beta/files", reply: () => new Response("{}", { headers: { "x-goog-upload-url": "http://generativelanguage.googleapis.com/upload/x" } }) }]);
+    expect((await upload(5000)).status).toBe(502);
+    expect(c2.some((c) => c.url.startsWith("http://"))).toBe(false);
+  });
+});
+
+describe("geminiUploadVideo", () => {
+  const START = "https://generativelanguage.googleapis.com/upload/v1beta/files";
+  const UPLOAD = "https://generativelanguage.googleapis.com/upload/v1beta/files?upload_id=abc";
+  const FILE = "https://generativelanguage.googleapis.com/v1beta/files/xyz";
+  const begin = () => ({ match: (u: string) => u === START, reply: () => new Response("{}", { headers: { "x-goog-upload-url": UPLOAD } }) });
+
+  it("waits while Gemini is processing, then returns the file", async () => {
+    let polls = 0;
+    const calls = stub([
+      begin(),
+      { match: (u) => u === UPLOAD, reply: () => jsonResponse({ file: { name: "files/xyz", uri: FILE, state: "PROCESSING" } }) },
+      { match: (u) => u === FILE, reply: (c) => c.method === "GET" ? jsonResponse({ name: "files/xyz", uri: FILE, state: ++polls < 3 ? "PROCESSING" : "ACTIVE" }) : jsonResponse({}) },
+    ]);
+    const f = await geminiUploadVideo("g", new Uint8Array(10), "video/mp4", fetch, 0);
+    expect(f.uri).toBe(FILE);
+    expect(polls).toBe(3);
+    await f.remove();
+    expect(calls.filter((c) => c.url === FILE && c.method === "DELETE")).toHaveLength(1);
+  });
+
+  it("deletes the uploaded file when Gemini cannot prepare it", async () => {
+    const calls = stub([
+      begin(),
+      { match: (u) => u === UPLOAD, reply: () => jsonResponse({ file: { name: "files/xyz", uri: FILE, state: "PROCESSING" } }) },
+      { match: (u) => u === FILE, reply: (c) => c.method === "GET" ? jsonResponse({ name: "files/xyz", state: "FAILED" }) : jsonResponse({}) },
+    ]);
+    await expect(geminiUploadVideo("g", new Uint8Array(10), "video/mp4", fetch, 0)).rejects.toThrow("준비하지");
+    expect(calls.filter((c) => c.url === FILE && c.method === "DELETE")).toHaveLength(1);
+  });
+
+  it("does not build addresses from a strange file name", async () => {
+    const calls = stub([
+      begin(),
+      { match: (u) => u === UPLOAD, reply: () => jsonResponse({ file: { name: "../../evil", uri: FILE, state: "ACTIVE" } }) },
+    ]);
+    await expect(geminiUploadVideo("g", new Uint8Array(10), "video/mp4", fetch, 0)).rejects.toThrow();
+    expect(calls.map((c) => c.url)).toEqual([START, UPLOAD]);
+  });
+
+  it("maps phone video types to what Gemini accepts", () => {
+    expect(geminiVideoType("video/quicktime")).toBe("video/mov");
+    expect(geminiVideoType("video/mp4; codecs=avc1")).toBe("video/mp4");
+    expect(geminiVideoType("video/webm")).toBe("video/webm");
+    expect(geminiVideoType("video/x-matroska")).toBeNull();
+    expect(geminiVideoType("")).toBeNull();
   });
 });

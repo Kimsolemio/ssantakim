@@ -25,6 +25,7 @@ await waitFor(APP, "vite");
 // 이전 실행 데이터 초기화
 await fetch("http://127.0.0.1:8080/emulator/v1/projects/demo-cook/databases/(default)/documents", { method: "DELETE" });
 await fetch("http://127.0.0.1:9099/emulator/v1/projects/demo-cook/accounts", { method: "DELETE" });
+await fetch("http://127.0.0.1:8787/__mock/reset", { method: "POST" });
 
 const browser = await chromium.launch(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {});
 const errors = [];
@@ -32,7 +33,7 @@ async function newUser(email, name) {
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
   const page = await ctx.newPage();
   page.on("pageerror", (e) => errors.push(`${email}: ${e.message}`));
-  page.on("console", (m) => { if (m.type() === "error" && !/favicon|ERR_CONNECTION_REFUSED.*9099|net::ERR|status of 502|status of 422/.test(m.text())) errors.push(`${email} console: ${m.text()}`); });
+  page.on("console", (m) => { if (m.type() === "error" && !/favicon|ERR_CONNECTION_REFUSED.*9099|net::ERR|status of 502|status of 422|status of 429/.test(m.text())) errors.push(`${email} console: ${m.text()}`); });
   page.on("dialog", (d) => d.accept());
   await page.goto(APP);
   await page.getByText("Google로 시작하기").waitFor({ timeout: 20000 });
@@ -658,6 +659,57 @@ assert.equal(await mom.getByPlaceholder("요리 이름", { exact: true }).inputV
 await mom.getByText("저장", { exact: true }).click();
 await mom.getByRole("heading", { name: "재료", exact: true }).waitFor();
 await mom.getByLabel("뒤로").click();
+
+// AI 서버에 Gemini가 없으면 영상을 올리지 않고 장면 사진으로만 (위에서 그렇게 정리했다)
+const MOCK = "http://127.0.0.1:8787";
+assert.equal((await (await fetch(`${MOCK}/__mock/stats`)).json()).videoUploads, 0, "Gemini가 없으면 영상을 올리지 않는다");
+// Gemini가 있으면: 영상을 통째로(소리까지) 보내고, 함께 붙여 넣은 글도 같이
+await fetch(`${MOCK}/__mock/gemini`, { method: "POST", body: JSON.stringify({ mode: "on" }) });
+await mom.reload(); // 서버 설정을 다시 묻게
+await mom.getByRole("button", { name: "레시피 추가" }).click();
+await mom.getByTestId("open-import").click();
+await mom.getByRole("tab", { name: "캡션·사진" }).click();
+await mom.getByLabel("캡션·본문").fill("소리 레시피");
+await mom.getByTestId("import-video").setInputFiles(videoPath);
+await mom.getByLabel("영상 장면 2 빼기").waitFor({ timeout: 30000 });
+await mom.getByText("정리하기", { exact: true }).click();
+await mom.getByText("레시피 확인·수정").waitFor({ timeout: 15000 });
+await mom.getByTestId("import-note").getByText(/영상의 말소리와 화면 글자를 보고 정리했어요/).waitFor();
+assert.equal(await mom.getByPlaceholder("요리 이름", { exact: true }).inputValue(), "영상 통째로 video/webm 크기맞음 소리 레시피");
+await mom.screenshot({ path: `${shots}/32-import-video-whole.png` });
+await mom.getByText("저장", { exact: true }).click();
+await mom.getByRole("heading", { name: "재료", exact: true }).waitFor();
+await mom.getByLabel("뒤로").click();
+// Gemini 무료 한도에 걸리면 멈추지 않고 장면 사진으로 이어 간다
+await fetch(`${MOCK}/__mock/gemini`, { method: "POST", body: JSON.stringify({ mode: "quota" }) });
+await mom.getByRole("button", { name: "레시피 추가" }).click();
+await mom.getByTestId("open-import").click();
+await mom.getByRole("tab", { name: "캡션·사진" }).click();
+await mom.getByTestId("import-video").setInputFiles(videoPath);
+await mom.getByLabel("영상 장면 2 빼기").waitFor({ timeout: 30000 });
+const quotaFrames = await mom.getByLabel(/^영상 장면 \d+ 빼기$/).count();
+await mom.getByText("정리하기", { exact: true }).click();
+await mom.getByText("레시피 확인·수정").waitFor({ timeout: 15000 });
+assert.equal(await mom.getByPlaceholder("요리 이름", { exact: true }).inputValue(), `영상 장면 떡볶이 ${quotaFrames}장`);
+await mom.getByText("저장", { exact: true }).click();
+await mom.getByRole("heading", { name: "재료", exact: true }).waitFor();
+await mom.getByLabel("뒤로").click();
+// 영상과 사진을 함께 넣으면 영상만 보내지 않고 장면 사진과 함께 한꺼번에
+await fetch(`${MOCK}/__mock/gemini`, { method: "POST", body: JSON.stringify({ mode: "on" }) });
+const uploadsBefore = (await (await fetch(`${MOCK}/__mock/stats`)).json()).videoUploads;
+await mom.getByRole("button", { name: "레시피 추가" }).click();
+await mom.getByTestId("open-import").click();
+await mom.getByRole("tab", { name: "캡션·사진" }).click();
+await mom.getByTestId("import-video").setInputFiles(videoPath);
+await mom.getByLabel("영상 장면 2 빼기").waitFor({ timeout: 30000 });
+await mom.getByTestId("import-files").setInputFiles({ name: "insta.png", mimeType: "image/png", buffer: shot });
+await mom.getByText("정리하기", { exact: true }).click();
+await mom.getByText("레시피 확인·수정").waitFor({ timeout: 15000 });
+assert.equal((await (await fetch(`${MOCK}/__mock/stats`)).json()).videoUploads, uploadsBefore, "사진이 섞이면 영상을 따로 올리지 않는다");
+await mom.getByText("저장", { exact: true }).click();
+await mom.getByRole("heading", { name: "재료", exact: true }).waitFor();
+await mom.getByLabel("뒤로").click();
+await fetch(`${MOCK}/__mock/gemini`, { method: "POST", body: JSON.stringify({ mode: "off" }) });
 
 // 캡션이 짧은 인스타 릴스 링크: 앱이 서버를 거쳐 영상을 받아 장면을 뽑아 정리한다 (방금 녹화한 영상을 릴스 대신 쓴다)
 copyFileSync(videoPath, REEL_FILE);
