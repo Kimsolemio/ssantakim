@@ -20,8 +20,15 @@ import { PAGE_READ_PROMPT } from "../src/prompts";
 const url = process.env.COOK_INSTAGRAM_URL;
 const key = process.env.COOK_ANTHROPIC_API_KEY;
 const gemKey = process.env.COOK_GEMINI_API_KEY;
+/** 서버에 설정한 Gemini 모델 (wrangler.toml) */
+const configured = readFileSync(new URL("../wrangler.toml", import.meta.url), "utf8").match(/^GEMINI_MODEL = "(.*?)"/m)?.[1] ?? "gemini-2.5-flash";
+/** 말소리 점검에서 견줘 볼 모델들 (COOK_GEMINI_MODELS=a,b 로 바꾼다). 첫 줄이 서버 설정 */
+const MODELS = [...new Set((process.env.COOK_GEMINI_MODELS || [configured, "gemini-3.8-flash", "gemini-3.5-flash", "gemini-flash-latest", "gemini-3.5-flash-lite"].join(","))
+  .split(",").map((m) => m.trim()).filter(Boolean))];
+/** 말소리 점검에서 처음으로 레시피를 찾은 모델 (mov·릴스 점검은 이 모델로) */
+let working: string | null = null;
 /** 진짜 서버와 같은 설정: 다른 일은 Claude, 영상은 Gemini */
-const gemEnv = () => ({ GEMINI_API_KEY: gemKey!, ...(key ? { ANTHROPIC_API_KEY: key } : {}), GEMINI_MODEL: process.env.COOK_GEMINI_MODEL || "gemini-2.5-flash" });
+const gemEnv = (model = working ?? configured) => ({ GEMINI_API_KEY: gemKey!, ...(key ? { ANTHROPIC_API_KEY: key } : {}), GEMINI_MODEL: model });
 
 function summary(r: ImportResponse) {
   const rec = r.result.recipe;
@@ -36,23 +43,31 @@ function summary(r: ImportResponse) {
 const SPEECH = "간장찜닭 양념 만드는 법입니다. 간장 다섯 큰술, 설탕 두 큰술, 다진 마늘 한 큰술을 섞어 주세요. 닭 오백 그램에 양념을 붓고 뚜껑을 덮어 중불에서 이십 분 졸여 주세요. 마지막에 대파 한 대를 썰어 올리면 끝입니다.";
 
 describe.skipIf(!gemKey)("live Gemini video", () => {
-  it("hears a recipe that is only spoken (mp4 and iPhone mov)", async () => {
+  it("hears a recipe that is only spoken (mp4 per model, then iPhone mov)", async () => {
     const dir = mkdtempSync(join(tmpdir(), "speech-"));
     const wav = join(dir, "speech.wav");
     try { execFileSync("espeak-ng", ["-v", "ko", "-s", "135", "-w", wav, SPEECH]); }
     catch (e) { console.log("GEMINI SPEECH", "espeak-ng 없음: 건너뜀", e instanceof Error ? e.message.slice(0, 200) : e); return; }
-    for (const [ext, type, codec] of [["mp4", "video/mp4", "libx264"], ["mov", "video/quicktime", "libx264"]] as const) {
+    const make = (ext: string) => {
       const out = join(dir, `speech.${ext}`);
-      execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "color=c=0xd9c7a7:s=480x854:r=15", "-i", wav, "-shortest", "-c:v", codec, "-pix_fmt", "yuv420p", "-c:a", "aac", out]);
-      const bytes = new Uint8Array(readFileSync(out));
+      execFileSync("ffmpeg", ["-v", "error", "-f", "lavfi", "-i", "color=c=0xd9c7a7:s=480x854:r=15", "-i", wav, "-shortest", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", out]);
+      return new Uint8Array(readFileSync(out));
+    };
+    const tryOne = async (model: string, type: string, bytes: Uint8Array) => {
       const t0 = Date.now();
       try {
-        const r = await importFromVideo(gemEnv(), { bytes, type }, { text: null, url: null });
-        console.log("GEMINI SPEECH", JSON.stringify({ type, bytes: bytes.byteLength, seconds: Math.round((Date.now() - t0) / 1000), ...summary(r) }));
+        const r = await importFromVideo(gemEnv(model), { bytes, type }, { text: null, url: null });
+        console.log("GEMINI SPEECH", JSON.stringify({ model, type, bytes: bytes.byteLength, seconds: Math.round((Date.now() - t0) / 1000), ...summary(r) }));
+        return r.result.hasRecipe;
       } catch (e) {
-        console.log("GEMINI SPEECH", JSON.stringify({ type, bytes: bytes.byteLength, seconds: Math.round((Date.now() - t0) / 1000), error: e instanceof Error ? e.message.slice(0, 400) : String(e) }));
+        console.log("GEMINI SPEECH", JSON.stringify({ model, type, bytes: bytes.byteLength, seconds: Math.round((Date.now() - t0) / 1000), error: e instanceof Error ? e.message.slice(0, 400) : String(e) }));
+        return false;
       }
-    }
+    };
+    // 모델마다 안드로이드식 mp4 로 견줘 보고, 처음 찾은 모델로 아이폰 화면 녹화(mov)도
+    const mp4 = make("mp4");
+    for (const model of MODELS) if ((await tryOne(model, "video/mp4", mp4)) && !working) working = model;
+    await tryOne(working ?? configured, "video/quicktime", make("mov"));
   }, 300_000);
 });
 
@@ -100,7 +115,7 @@ describe.skipIf(!url)("live Instagram", () => {
       const t0 = Date.now();
       try {
         const g = await importFromVideo(gemEnv(), { bytes, type: "video/mp4" }, { text: caption, url: url! });
-        console.log("REEL GEMINI", JSON.stringify({ seconds: Math.round((Date.now() - t0) / 1000), bytes: bytes.byteLength, ...summary(g) }));
+        console.log("REEL GEMINI", JSON.stringify({ model: working ?? configured, seconds: Math.round((Date.now() - t0) / 1000), bytes: bytes.byteLength, ...summary(g) }));
       } catch (e) {
         console.log("REEL GEMINI", JSON.stringify({ seconds: Math.round((Date.now() - t0) / 1000), error: e instanceof Error ? e.message.slice(0, 400) : String(e) }));
       }

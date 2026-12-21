@@ -10,6 +10,9 @@ on:
       url:
         description: 인스타 게시물 링크
         required: false
+      gemini_models:
+        description: 말소리 점검에서 견줘 볼 Gemini 모델 (쉼표로, 비우면 서버 설정 + 후보 몇 개)
+        required: false
   push:
     branches: [claude/cooking-app-planning-9zxk62]
     paths: [.github/workflows/instagram-probe.yml, apps/worker/test/instagram-live.test.ts]
@@ -68,6 +71,7 @@ jobs:
           COOK_INSTAGRAM_URL: ${{ env.IG_URL }}
           COOK_ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           COOK_GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          COOK_GEMINI_MODELS: ${{ inputs.gemini_models }}
           COOK_PROBE_URL: ${{ env.PROBE_URL }}
           COOK_PROBE_TOKEN: ${{ env.PROBE_TOKEN }}
         run: |
