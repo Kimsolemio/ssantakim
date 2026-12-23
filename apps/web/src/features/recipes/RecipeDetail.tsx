@@ -101,7 +101,7 @@ export function RecipeDetail({ recipe, recipeId, folders, onClose, onEdit, onTog
   const baby = babyCtx && isBabyRecipe(recipe.tags) ? babyCtx : null;
   const babyCheck = useMemo(() => {
     if (!baby) return null;
-    const v = reviewBabyRecipe({ title: recipe.title, steps: recipe.steps, ingredients: recipe.ingredients.map((i) => ({ ...i, strained: !!i.note?.includes("우려서 건져요") })) }, baby);
+    const v = reviewBabyRecipe({ title: recipe.title, steps: recipe.steps, notes: recipe.ingredients.flatMap((i) => (i.note ? [i.note] : [])), ingredients: recipe.ingredients.map((i) => ({ ...i, strained: !!i.note?.includes("우려서 건져요") })) }, baby);
     return { bad: v.bad.map((h) => `${h.word}(${h.verdict.label})`), care: [...v.caution.map((h) => `${h.word}(${h.verdict.label})`), ...v.unknown.map((n) => `${n}(확인 필요)`)] };
   }, [baby, recipe.title, recipe.steps, recipe.ingredients]);
   const staples = family?.profile.staples ?? [...DEFAULT_STAPLES];

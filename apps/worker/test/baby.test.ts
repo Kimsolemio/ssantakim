@@ -106,7 +106,7 @@ describe("AI가 재료 목록 밖에 숨겨 넣은 재료", () => {
   const ok = () => steps(recipe("감자죽", ["불린 쌀", "감자"]), "감자를 삶아 으깨요.");
 
   it("만드는 법에만 꿀이 나와도 다시 만들고, 또 나오면 보여 주지 않는다", async () => {
-    const bad = steps(recipe("감자죽", ["불린 쌀", "감자"]), "감자를 삶아요.", "꿀 1큰술을 넣고 섞어요.");
+    const bad = steps(recipe("감자죽", ["불린 쌀", "감자"]), "감자를 삶아요.", "감자에 꿀 1큰술을 넣고 섞어요.");
     const calls = stubFetch([bad, ok()]);
     const r = await post("/recipe", { dish: "감자죽", servings: 1, baby });
     expect(r.status).toBe(200);
@@ -116,6 +116,22 @@ describe("AI가 재료 목록 밖에 숨겨 넣은 재료", () => {
     const again = await post("/recipe", { dish: "감자죽", servings: 1, baby });
     expect(again.status).toBe(422);
     expect(JSON.stringify(await again.json())).not.toContain("1큰술");
+  });
+  it("재료와 상관없는 문장에만 나오면 그 문장을 지우고, 다시 묻지 않는다", async () => {
+    const calls = stubFetch([steps(recipe("감자죽", ["불린 쌀", "감자"]), "감자를 삶아 으깨요. 마지막에 꿀을 한 방울 둘러요.", "소금은 넣고 싶어도 참고 그냥 둬요.", "식혀서 줘요.")]);
+    const r = await post("/recipe", { dish: "감자죽", servings: 1, baby });
+    expect(r.status).toBe(200);
+    expect(calls).toHaveLength(1);
+    const { recipe: got } = await r.json() as any;
+    expect(got.steps.map((x: any) => [x.order, x.text])).toEqual([[1, "감자를 삶아 으깨요."], [2, "식혀서 줘요."]]);
+  });
+  it("익히는 말이 함께 있는 문장은 지우지 않고 다시 만들게 한다", async () => {
+    for (const t of ["소고기와 간장을 볶아요.", "간장을 넣고 10분 끓여요.", "고기에 소금을 뿌려요."]) {
+      const calls = stubFetch([steps(recipe("소고기죽", ["불린 쌀", "한우 안심"]), t)]);
+      expect([t, (await post("/recipe", { dish: "소고기죽", servings: 1, baby })).status]).toEqual([t, 422]);
+      expect(calls).toHaveLength(2);
+      vi.unstubAllGlobals();
+    }
   });
   it("두 돌 전에는 간한 레시피를 받지 않는다", async () => {
     stubFetch([recipe("감자조림", ["감자", "간장"])]);
