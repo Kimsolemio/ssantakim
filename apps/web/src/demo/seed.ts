@@ -13,7 +13,11 @@ export async function seedDemo(uid: string) {
   const b = writeBatch(db);
   b.set(doc(db, "families", fid), {
     name: "우리집", inviteCode: code, members: [uid], createdAt: now,
-    profile: FamilyProfile.parse({ dislikes: ["고수"], kidsFriendly: true }),
+    profile: FamilyProfile.parse({
+      dislikes: ["고수"], kidsFriendly: true,
+      // 이유식 예시: 이제 막 4개월이 지난 아기 (이름·날짜 모두 지어낸 값)
+      baby: { name: "", birth: addDays(today, -140), startedAt: null, allergies: [], tried: {} },
+    }),
   });
   b.set(doc(db, "invites", code), { familyId: fid });
   b.set(doc(db, "users", uid), { familyId: fid, name: "나", updatedAt: now });
@@ -45,6 +49,8 @@ export async function seedDemo(uid: string) {
     ["만두", "dumpling", 1, "kg", "냉동", 120, "냉동식품", "🥟"],
     ["양파", "onion", 3, "개", "실온", 25, "채소", "🧅", true],
     ["감자", "potato", 4, "개", "실온", 20, "채소", "🥔", true],
+    ["쌀", "rice", 5, "kg", "실온", 120, "곡물·면", "🍚"],
+    ["단호박", "kabocha", 1, "개", "실온", 14, "채소", "🎃", true],
     ["스파게티면", "spaghetti", 500, "g", "실온", 300, "곡물·면", "🍝"],
     ["깐마늘", "garlic", 200, "g", "냉장", 12, "채소", "🧄", true],
   ];

@@ -1,9 +1,10 @@
 import {
   DEFAULT_STAPLES, SuggestResult, findDislikes, provisionalKey, sameFood, suggestResultJsonSchema,
-  type FamilyProfile, type MenuSuggestion,
+  type BabyContext, type FamilyProfile, type MenuSuggestion,
 } from "@cook/shared";
 import type { AiProvider, ProviderName } from "./ai";
-import { SUGGEST_SYSTEM_PROMPT, buildSuggestUserMessage } from "./prompts";
+import { SUGGEST_SYSTEM_PROMPT, babyRules, buildSuggestUserMessage } from "./prompts";
+import { babySafeSuggestions, babyUsable } from "./baby";
 import { parseAiJson } from "./recipe";
 
 const SCHEMA = suggestResultJsonSchema();
@@ -18,6 +19,8 @@ export type SuggestInput = {
   recent: string[];
   avoid: string[];
   count: number;
+  /** 있으면 이유식 추천 */
+  baby?: BabyContext | null;
 };
 
 export type SuggestResponse = { suggestions: MenuSuggestion[]; dropped: number; provider: ProviderName; model: string; usage: { input: number; output: number } };
@@ -62,12 +65,15 @@ export function cleanSuggestions(raw: MenuSuggestion[], input: SuggestInput, sta
   return { list: list.slice(0, input.count), dropped };
 }
 
-export async function suggestMenus(ai: AiProvider, input: SuggestInput): Promise<SuggestResponse> {
-  const staples = input.profile?.staples ?? [...DEFAULT_STAPLES];
+export async function suggestMenus(ai: AiProvider, raw: SuggestInput): Promise<SuggestResponse> {
+  const baby = raw.baby ?? null;
+  // 이유식이면 냉장고에서 지금 먹일 수 있는 것만 보내고, 양념은 "늘 있는 것"으로 치지 않는다. 쌀과 물은 늘 있다고 본다
+  const input: SuggestInput = baby ? { ...raw, items: babyUsable(raw.items, baby), mustUse: babyUsable(raw.mustUse.map((name) => ({ name })), baby).map((x) => x.name), profile: null } : raw;
+  const staples = baby ? ["쌀", "물"] : input.profile?.staples ?? [...DEFAULT_STAPLES];
   // 걸러서 모자라지 않게 조금 더 받는다
   const ask = Math.min(input.count + 2, 10);
   const out = await ai.generateJson({
-    system: SUGGEST_SYSTEM_PROMPT,
+    system: baby ? `${SUGGEST_SYSTEM_PROMPT}\n${babyRules(baby)}` : SUGGEST_SYSTEM_PROMPT,
     parts: [{ type: "text", text: buildSuggestUserMessage({ ...input, count: ask, staples }) }],
     schema: SCHEMA,
     effort: "low",
@@ -75,6 +81,8 @@ export async function suggestMenus(ai: AiProvider, input: SuggestInput): Promise
     cache: true,
   });
   const parsed = parseAiJson(out.text, SuggestResult);
-  const { list, dropped } = cleanSuggestions(parsed.suggestions, input, staples);
-  return { suggestions: list, dropped, provider: ai.name, model: out.model, usage: out.usage };
+  // 이유식은 AI 원문 재료로 먼저 거른다 (늘 있는 것으로 지워지기 전에)
+  const safe = baby ? babySafeSuggestions(parsed.suggestions, baby) : { list: parsed.suggestions, dropped: 0 };
+  const { list, dropped } = cleanSuggestions(safe.list, input, staples);
+  return { suggestions: list, dropped: dropped + safe.dropped, provider: ai.name, model: out.model, usage: out.usage };
 }

@@ -3,13 +3,14 @@
  */
 import {
   AdaptResult, AskResult, SubstituteResult, adaptResultJsonSchema, askResultJsonSchema, provisionalKey, sameFood, substituteResultJsonSchema,
-  type FamilyProfile,
+  type BabyContext, type FamilyProfile,
 } from "@cook/shared";
 import type { AiProvider, ProviderName } from "./ai";
 import {
-  ADAPT_SYSTEM_PROMPT, ASK_SYSTEM_PROMPT, SUBSTITUTE_SYSTEM_PROMPT,
+  ADAPT_SYSTEM_PROMPT, ASK_SYSTEM_PROMPT, BABY_ASK_RULES, babyRules, SUBSTITUTE_SYSTEM_PROMPT,
   buildAdaptUserMessage, buildAskUserMessage, buildSubstituteUserMessage,
 } from "./prompts";
+import { withBabyCheck } from "./baby";
 import { parseAiJson } from "./recipe";
 
 const ASK_SCHEMA = askResultJsonSchema();
@@ -19,9 +20,9 @@ const SUB_SCHEMA = substituteResultJsonSchema();
 type Meta = { provider: ProviderName; model: string; usage: { input: number; output: number } };
 type RecipeLite = Parameters<typeof buildAskUserMessage>[0]["recipe"];
 
-export async function askChef(ai: AiProvider, input: Omit<Parameters<typeof buildAskUserMessage>[0], "recipe"> & { recipe: RecipeLite }): Promise<AskResult & Meta> {
+export async function askChef(ai: AiProvider, input: Omit<Parameters<typeof buildAskUserMessage>[0], "recipe"> & { recipe: RecipeLite; baby?: BabyContext | null }): Promise<AskResult & Meta> {
   const out = await ai.generateJson({
-    system: ASK_SYSTEM_PROMPT,
+    system: input.baby ? `${ASK_SYSTEM_PROMPT}\n${babyRules(input.baby)}${BABY_ASK_RULES}` : ASK_SYSTEM_PROMPT,
     parts: [{ type: "text", text: buildAskUserMessage(input) }],
     schema: ASK_SCHEMA,
     effort: "low",
@@ -32,9 +33,17 @@ export async function askChef(ai: AiProvider, input: Omit<Parameters<typeof buil
   return { answer: r.answer, followups: r.followups.slice(0, 3), provider: ai.name, model: out.model, usage: out.usage };
 }
 
-export async function adaptRecipe(ai: AiProvider, input: { recipe: unknown; instruction: string; servings: number; fridge: string[]; profile?: FamilyProfile | null }): Promise<AdaptResult & Meta> {
+type AdaptInput = { recipe: unknown; instruction: string; servings: number; fridge: string[]; profile?: FamilyProfile | null; baby?: BabyContext | null };
+
+/** 어른 레시피를 이유식으로 바꿀 때는 월령 표로 다시 보고, 안 되는 재료가 있으면 한 번 더 고친다 */
+export async function adaptRecipe(ai: AiProvider, input: AdaptInput): Promise<AdaptResult & Meta> {
+  if (!input.baby) return adaptOnce(ai, input);
+  return withBabyCheck(input.baby, (fix) => adaptOnce(ai, { ...input, profile: null, instruction: fix ? `${input.instruction}. ${fix}` : input.instruction }));
+}
+
+async function adaptOnce(ai: AiProvider, input: AdaptInput): Promise<AdaptResult & Meta> {
   const out = await ai.generateJson({
-    system: ADAPT_SYSTEM_PROMPT,
+    system: input.baby ? `${ADAPT_SYSTEM_PROMPT}\n${babyRules(input.baby)}\n- 어른 요리와 함께 만든다면 간하기 전에 언제 덜어 내면 되는지를 tips 첫 줄에 적습니다.` : ADAPT_SYSTEM_PROMPT,
     parts: [{ type: "text", text: buildAdaptUserMessage(input) }],
     schema: ADAPT_SCHEMA,
     effort: "medium",

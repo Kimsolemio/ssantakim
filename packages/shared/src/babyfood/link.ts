@@ -1,0 +1,54 @@
+/**
+ * 아이하루 ↔ 요리조리 맞추기 코드. 두 앱은 로그인·서버가 달라서, 지금은 코드 한 줄을 복사해 붙여 넣어 맞춘다.
+ * (아이폰 홈 화면 앱끼리는 링크로 서로 열리지 않아 붙여넣기가 가장 확실하다)
+ * 이름은 넣지 않는다. 태어난 날·시작일·알레르기·재료별 결과만 들어간다.
+ */
+import { ALLERGENS } from "./foods";
+import { babyFoodById } from "./logic";
+import type { BabyProfile, TriedFood } from "./profile";
+
+const HEAD = "EUS1.";
+const YMD = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
+const SHORT = { ok: "o", bad: "x", watching: "w" } as const;
+const LONG: Record<string, TriedFood["result"]> = { o: "ok", x: "bad", w: "watching" };
+export type BabyLink = Pick<BabyProfile, "birth" | "startedAt" | "allergies" | "tried">;
+
+const enc = (s: string) => btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const dec = (s: string) => atob(s.replace(/-/g, "+").replace(/_/g, "/"));
+
+export function encodeBabyLink(p: BabyLink): string {
+  const tried = Object.entries(p.tried).filter(([id]) => babyFoodById(id)).map(([id, t]) => `${id}~${t.firstAt}~${SHORT[t.result]}`);
+  return HEAD + enc(JSON.stringify([p.birth, p.startedAt ?? "", p.allergies.filter((a) => a in ALLERGENS), tried]));
+}
+
+/** 붙여 넣은 글에서 코드를 찾아 읽는다. 코드가 아니거나 깨졌으면 null */
+export function decodeBabyLink(text: string): BabyLink | null {
+  const m = /EUS1\.([A-Za-z0-9_-]{20,20000})/.exec(text);
+  if (!m) return null;
+  try {
+    const [birth, startedAt, allergies, tried] = JSON.parse(dec(m[1])) as [unknown, unknown, unknown, unknown];
+    if (typeof birth !== "string" || !YMD.test(birth) || !Array.isArray(allergies) || !Array.isArray(tried)) return null;
+    const out: BabyLink = { birth, startedAt: typeof startedAt === "string" && YMD.test(startedAt) ? startedAt : null, allergies: allergies.filter((a): a is string => typeof a === "string" && a in ALLERGENS), tried: {} };
+    for (const row of tried.slice(0, 250)) {
+      const [id, firstAt, r] = String(row).split("~");
+      const food = babyFoodById(id);
+      if (food && YMD.test(firstAt ?? "") && LONG[r]) out.tried[id] = { name: food.name, firstAt, result: LONG[r] };
+    }
+    return out;
+  } catch { return null; }
+}
+
+/**
+ * 두 앱의 기록을 합친다. 안전한 쪽으로: 이상 반응은 어느 한쪽에만 있어도 남기고, 알레르기는 모두 모은다.
+ * 처음 먹인 날은 빠른 쪽, 결과는 괜찮았음이 지켜보는 중보다 앞선다.
+ */
+export function mergeBabyLink(cur: BabyProfile | null, inc: BabyLink): BabyProfile {
+  const rank = { watching: 0, ok: 1, bad: 2 } as const;
+  const tried: BabyProfile["tried"] = { ...(cur?.tried ?? {}) };
+  for (const [id, t] of Object.entries(inc.tried)) {
+    const c = tried[id];
+    tried[id] = !c ? t : { ...c, firstAt: c.firstAt < t.firstAt ? c.firstAt : t.firstAt, result: rank[t.result] > rank[c.result] ? t.result : c.result };
+  }
+  const starts = [cur?.startedAt, inc.startedAt].filter((x): x is string => !!x).sort();
+  return { name: cur?.name ?? "", birth: cur?.birth ?? inc.birth, startedAt: starts[0] ?? null, allergies: [...new Set([...(cur?.allergies ?? []), ...inc.allergies])], tried };
+}

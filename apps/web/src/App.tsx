@@ -12,6 +12,7 @@ import { ToastProvider, useToast } from "./components/ui/Toast";
 import { FamilySetup } from "./features/family/FamilySetup";
 import { TodayTab } from "./features/today/TodayTab";
 import { PlanScreen } from "./features/plan/PlanScreen";
+import { BabyScreen } from "./features/baby/BabyScreen";
 import { TrendingAside } from "./features/trending/Trending";
 import { SetupScreen } from "./pages/SetupScreen";
 import { SignInScreen } from "./pages/SignInScreen";
@@ -28,7 +29,7 @@ function WriteFailureToast() {
 }
 
 function Tabs() {
-  const { tab, setTab, openImport, planStart, closePlan } = useNav();
+  const { tab, setTab, openImport, planStart, closePlan, baby, closeBaby } = useNav();
   // 공유로 들어온 링크가 있으면 가져오기 화면을 연다 (로그인을 거친 뒤에도)
   useEffect(() => {
     const shared = takePendingShare();
@@ -45,6 +46,7 @@ function Tabs() {
       {/* PC처럼 넓은 화면: 양옆 빈 곳에 오늘의 인기 레시피 */}
       <TrendingAside />
       {planStart != null && <PlanScreen initialStart={planStart || undefined} onClose={closePlan} />}
+      {baby && <BabyScreen initialTab={baby} onClose={closeBaby} />}
     </div>
   );
 }

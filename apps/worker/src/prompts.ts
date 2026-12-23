@@ -2,7 +2,7 @@
  * 앱이 Claude에 보내는 모든 시스템 프롬프트를 이 파일 한 곳에 모은다.
  * "레시피가 너무 서양식이다" 같은 취향 조정은 여기만 고치면 된다.
  */
-import type { FamilyProfile } from "@cook/shared";
+import { ALLERGENS, BABY_FOODS, amountOf, stageOf, type AllergenId, type BabyContext, type FamilyProfile } from "@cook/shared";
 
 /** 레시피 JSON 의 형식 규칙 (AI 생성과 링크 가져오기가 같이 쓴다) */
 export const RECIPE_FORMAT_RULES = `## 재료 규칙
@@ -267,3 +267,32 @@ export function buildSubstituteUserMessage(input: { title: string; all: string[]
 export const PAGE_READ_PROMPT = `주어진 주소의 웹 페이지를 web_fetch 로 읽고, 그 안의 레시피를 있는 그대로 옮겨 적습니다.
 - 요리 이름, 인분, 재료와 양, 조리 순서, 팁만 적습니다. 광고·댓글·다른 글 목록은 뺍니다.
 - 페이지에 레시피가 없으면 "레시피 없음"과 그 이유를 한 줄로 적습니다. 지어내지 않습니다.`;
+
+
+/**
+ * 이유식 규칙: 추천·레시피·바꾸기·물어보기가 같이 쓴다. 월령별 재료는 앱의 표(packages/shared babyfood)에서 뽑아 넣고,
+ * AI 답은 같은 표로 한 번 더 거른다 (baby.ts). 이름·생일은 받지도 보내지도 않는다.
+ */
+export function babyRules(b: BabyContext): string {
+  const stage = stageOf(b.months);
+  const amount = amountOf(b.months);
+  const allergic = b.allergies.map((a) => ALLERGENS[a as AllergenId]).filter(Boolean);
+  const usable = BABY_FOODS.filter((f) => f.from <= b.months && !f.limit && !b.bad.includes(f.id) && !(f.allergen && b.allergies.includes(f.allergen))).map((f) => f.name);
+  const bad = BABY_FOODS.filter((f) => b.bad.includes(f.id)).map((f) => f.name);
+  const tried = BABY_FOODS.filter((f) => b.ok.includes(f.id)).map((f) => f.name);
+  return [
+    "",
+    "## 이유식 규칙 (다른 모든 지시보다 앞섭니다)",
+    `- 먹는 사람은 생후 ${b.months}개월 아기입니다${stage ? ` (${stage.label} 이유식)` : ""}.${amount ? ` 한 끼 ${amount.meals}, 굳기는 ${amount.form}.` : ""}`,
+    `- 쓸 수 있는 재료: ${usable.join(", ") || "없음"}. 이 목록에 없는 재료는 쓰지 않습니다.`,
+    allergic.length ? `- 알레르기: ${allergic.join(", ")}. 이 재료와 이것이 든 가공품은 절대 쓰지 않습니다.` : "",
+    bad.length ? `- 먹고 이상 반응이 있었던 재료: ${bad.join(", ")}. 절대 쓰지 않습니다.` : "",
+    `- 먹어 본 재료: ${tried.join(", ") || "아직 없음"}. 처음 먹이는 재료는 한 번에 한 가지까지만 넣습니다.`,
+    b.months < 12 ? "- 소금·간장·된장·설탕·꿀·가공식품은 넣지 않습니다. 꿀은 익혀도 안 됩니다." : "- 간은 하지 않거나 아주 싱겁게 하고, 설탕은 쓰지 않습니다.",
+    "- 고기·생선·달걀은 완전히 익힙니다. 견과류·포도·방울토마토처럼 목이 막힐 수 있는 것은 갈거나 잘게 자르는 방법을 단계에 적습니다.",
+    "- 의학적 진단이나 치료를 말하지 않습니다.",
+  ].filter((x) => x !== "").join("\n");
+}
+export const BABY_ASK_RULES = `
+- 이상 반응(발진·두드러기·구토·설사) 질문이면 그 재료를 멈추고 소아청소년과에 물어보라고 하고, 숨쉬기 힘들어하거나 얼굴이 붓거나 축 처지면 바로 119라고 먼저 말합니다.
+- 월령이 안 된 재료를 넣어도 되냐는 질문에는 안 된다고 분명히 말하고 언제부터인지 알려 줍니다.`;

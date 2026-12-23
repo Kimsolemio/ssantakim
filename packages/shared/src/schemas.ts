@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { FoodCategory } from "./food";
+import { BabyProfile } from "./babyfood/profile";
 
 export const DEFAULT_STAPLES = ["소금", "설탕", "후춧가루", "간장", "식용유", "참기름", "식초", "참깨", "고춧가루"] as const;
 
@@ -160,6 +161,8 @@ export const FamilyProfile = z.object({
   defaultServings: z.number().positive().default(2),
   /** 늘 집에 있는 양념. 냉장고에 등록하지 않아도 "있음"으로 보고 장보기에 넣지 않는다 */
   staples: z.array(z.string()).default(() => [...DEFAULT_STAPLES]),
+  /** 이유식 세팅 (아기 월령·알레르기·먹어 본 재료). 값이 깨져 있어도 가족 전체가 안 열리는 일은 없게 */
+  baby: BabyProfile.nullable().optional().catch(null),
 });
 export type FamilyProfile = z.infer<typeof FamilyProfile>;
 

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { FamilyProfile, StorageLocation } from "@cook/shared";
+import { BabyContext, FamilyProfile, StorageLocation } from "@cook/shared";
 import { verifyFirebaseIdToken, AuthError, type Verified } from "./auth";
 import { selectProvider, describeAi, GenerationError, type AiEnv } from "./ai";
 import { generateRecipe } from "./recipe";
@@ -97,6 +97,8 @@ const RecipeRequest = z.object({
   notes: z.string().max(500).nullable().optional(),
   /** 웹에서 인기 레시피를 찾아보고 만들기 (Claude 웹 검색) */
   research: z.boolean().default(false),
+  /** 이유식으로 만들기 (개월 수·알레르기·먹어 본 재료 id 만. 이름·생일은 받지 않는다) */
+  baby: BabyContext.nullable().optional(),
 });
 
 /** 사진 한 장: base64 (data: 접두사 없이). Claude는 장당 5MB까지 받는다 */
@@ -157,6 +159,7 @@ const SuggestRequest = z.object({
   recent: names(30, 100).default([]),
   avoid: names(30, 100).default([]),
   count: z.number().int().min(1).max(8).default(5),
+  baby: BabyContext.nullable().optional(),
 });
 
 /** 레시피를 AI에 다시 보낼 때 (물어보기·바꾸기) 크기를 제한한 모양 */
@@ -180,6 +183,7 @@ const AskRequest = z.object({
   question: oneLine(300).pipe(z.string().min(1, "질문을 적어 주세요")),
   history: z.array(z.object({ q: oneLine(300), a: z.string().max(1500) })).transform((h) => h.slice(-6)).default([]),
   fridge: names(150).default([]),
+  baby: BabyContext.nullable().optional(),
 });
 const AdaptRequest = z.object({
   recipe: RecipeIn,
@@ -187,6 +191,7 @@ const AdaptRequest = z.object({
   servings: z.number().int().positive().max(20),
   fridge: names(150).default([]),
   profile: ProfileIn.nullable().optional(),
+  baby: BabyContext.nullable().optional(),
 });
 const SubstituteRequest = z.object({
   title: oneLine(100),
@@ -209,7 +214,7 @@ async function handle(request: Request, env: Env): Promise<Response> {
   try {
     if (url.pathname === "/health" && request.method === "GET") {
       return json({
-        ok: true, stage: 6, features: ["recipe", "pantry/receipt", "pantry/photo", "normalize", "import/url", "import/text", "import/video", "import/instagram-video", "suggest", "ask", "adapt", "substitute", "trending"],
+        ok: true, stage: 6, features: ["recipe", "pantry/receipt", "pantry/photo", "normalize", "import/url", "import/text", "import/video", "import/instagram-video", "suggest", "ask", "adapt", "substitute", "trending", "baby"],
         configured: { firebase: !!env.FIREBASE_PROJECT_ID, claude: !!env.ANTHROPIC_API_KEY, gemini: !!env.GEMINI_API_KEY, youtube: !!env.YOUTUBE_API_KEY },
         ai: describeAi(env),
         guard: { allowList: allowList(env).includes("*") ? "everyone" : allowList(env).length, perMinute: !!env.AI_LIMIT, daily: !!env.USAGE },
@@ -235,9 +240,9 @@ async function handle(request: Request, env: Env): Promise<Response> {
 
     if (url.pathname === "/recipe" && request.method === "POST") {
       // 웹 검색까지 하면 두 번 부르므로 2
-      const { user, body } = await begin(ctx, request, env, "/recipe", RecipeRequest, undefined, (b) => (b.research ? 2 : 1));
+      const { user, body } = await begin(ctx, request, env, "/recipe", RecipeRequest, undefined, (b) => (b.research && !b.baby ? 2 : 1));
       const result = await generateRecipe(selectProvider(env), body);
-      console.log(JSON.stringify({ route: "recipe", uid: user.uid, dish: body.dish, research: body.research, refs: result.recipe.source.refs?.length ?? 0, provider: result.provider, model: result.model, usage: result.usage }));
+      console.log(JSON.stringify({ route: "recipe", uid: user.uid, dish: body.dish, baby: !!body.baby, research: body.research, refs: result.recipe.source.refs?.length ?? 0, provider: result.provider, model: result.model, usage: result.usage }));
       return json(result, 200, cors);
     }
 
@@ -339,7 +344,7 @@ async function handle(request: Request, env: Env): Promise<Response> {
     if (url.pathname === "/suggest" && request.method === "POST") {
       const { user, body } = await begin(ctx, request, env, "/suggest", SuggestRequest);
       const r = await suggestMenus(selectProvider(env), body);
-      console.log(JSON.stringify({ route: "suggest", uid: user.uid, items: body.items.length, got: r.suggestions.length, dropped: r.dropped, provider: r.provider, model: r.model, usage: r.usage }));
+      console.log(JSON.stringify({ route: "suggest", uid: user.uid, baby: !!body.baby, items: body.items.length, got: r.suggestions.length, dropped: r.dropped, provider: r.provider, model: r.model, usage: r.usage }));
       return json(r, 200, cors);
     }
 

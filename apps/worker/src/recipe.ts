@@ -1,6 +1,7 @@
-import { RecipeDraft, recipeDraftJsonSchema, type FamilyProfile } from "@cook/shared";
+import { RecipeDraft, recipeDraftJsonSchema, type BabyContext, type FamilyProfile } from "@cook/shared";
 import { billedError, type AiProvider, type ProviderName } from "./ai";
-import { RECIPE_SYSTEM_PROMPT, RECIPE_RESEARCH_PROMPT, buildRecipeResearchMessage, buildRecipeUserMessage } from "./prompts";
+import { withBabyCheck } from "./baby";
+import { RECIPE_SYSTEM_PROMPT, babyRules, RECIPE_RESEARCH_PROMPT, buildRecipeResearchMessage, buildRecipeUserMessage } from "./prompts";
 
 const RECIPE_SCHEMA = recipeDraftJsonSchema();
 
@@ -24,10 +25,22 @@ export function parseAiJson<T>(
   return parsed.data;
 }
 
-export async function generateRecipe(
-  ai: AiProvider,
-  input: { dish: string; servings: number; profile?: FamilyProfile | null; notes?: string | null; research?: boolean },
-): Promise<RecipeResult> {
+type RecipeInput = { dish: string; servings: number; profile?: FamilyProfile | null; notes?: string | null; research?: boolean; baby?: BabyContext | null };
+
+export async function generateRecipe(ai: AiProvider, input: RecipeInput): Promise<RecipeResult> {
+  const baby = input.baby;
+  if (!baby) return generateOnce(ai, input);
+  // 이유식: 가족 취향(맵기 등)과 웹 레시피는 쓰지 않고, 만든 것을 월령 표로 다시 본다
+  let spent = { input: 0, output: 0 };
+  const r = await withBabyCheck(baby, async (fix) => {
+    const one = await generateOnce(ai, { ...input, profile: null, research: false, notes: [input.notes, fix].filter(Boolean).join("\n") || null });
+    spent = { input: spent.input + one.usage.input, output: spent.output + one.usage.output };
+    return one;
+  });
+  return { ...r, usage: spent };
+}
+
+async function generateOnce(ai: AiProvider, input: RecipeInput): Promise<RecipeResult> {
   // 1) (선택) 웹에서 인기 레시피를 찾아 메모한다 (Claude 웹 검색). 2) 그 메모를 참고해 형식에 맞춰 쓴다
   let notes = "";
   let refs: { url: string; title: string | null }[] = [];
@@ -42,7 +55,7 @@ export async function generateRecipe(
   }
   const text = buildRecipeUserMessage(input) + (notes ? `\n\n웹에서 찾은 인기 레시피 메모 (참고해서 가장 맛있게 정리):\n${notes.slice(0, 6000)}` : "");
   const out = await ai.generateJson({
-    system: RECIPE_SYSTEM_PROMPT,
+    system: input.baby ? `${RECIPE_SYSTEM_PROMPT}\n${babyRules(input.baby)}` : RECIPE_SYSTEM_PROMPT,
     parts: [{ type: "text", text }],
     schema: RECIPE_SCHEMA,
     effort: "medium",

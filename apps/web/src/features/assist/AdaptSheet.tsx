@@ -9,9 +9,11 @@ import { ChoiceChip } from "../../components/ui/Chip";
 import { TextField } from "../../components/ui/Field";
 import { Stepper } from "../../components/ui/Stepper";
 import { callWorker, ApiError } from "../../lib/api";
+import { useBaby } from "../baby/useBaby";
 
 const PRESETS = ["덜 맵게", "더 맵게", "다이어트용", "아이용으로", "더 간단하게", "에어프라이어로", "전자레인지로", "냉장고 재료로"];
 const FRIDGE = "냉장고 재료로";
+const BABY = "이유식으로";
 
 type AdaptResponse = { summary: string; recipe: RecipeDraft };
 
@@ -22,6 +24,7 @@ export function AdaptSheet({ recipe, servings, fridge, profile, onClose, onResul
   /** 미리 채워 둘 요청 (싫어하는 재료 배너의 "빼고 바꾸기": "오이 빼고") */
   initialText?: string;
 }) {
+  const { ctx: babyCtx } = useBaby();
   const [picked, setPicked] = useState<string[]>([]);
   const [text, setText] = useState(initialText ?? "");
   const [n, setN] = useState(servings);
@@ -39,6 +42,7 @@ export function AdaptSheet({ recipe, servings, fridge, profile, onClose, onResul
       const r = await callWorker<AdaptResponse>("/adapt", {
         recipe: { title: recipe.title, servingsBase: recipe.servingsBase, ingredients: recipe.ingredients, steps: recipe.steps, timeMinutes: recipe.timeMinutes, difficulty: recipe.difficulty, tags: recipe.tags, tips: recipe.tips },
         instruction, servings: n, fridge: fridge.slice(0, 150), profile,
+        ...(babyCtx && picked.includes(BABY) ? { baby: babyCtx } : {}),
       }, abort.current.signal);
       onResult(r.recipe, r.summary);
     } catch (e) {
@@ -63,11 +67,12 @@ export function AdaptSheet({ recipe, servings, fridge, profile, onClose, onResul
           <p className="text-caption text-ink-3 tabular-nums">{recipe.title} · {recipe.servingsBase}인분 기준</p>
           <p className="mb-2 mt-5 text-caption font-semibold text-ink-2">어떻게 바꿀까요</p>
           <div className="flex flex-wrap gap-2">
-            {PRESETS.map((p) => {
+            {(babyCtx ? [BABY, ...PRESETS] : PRESETS).map((p) => {
               const on = picked.includes(p);
               return <ChoiceChip key={p} on={on} onClick={() => setPicked((l) => (on ? l.filter((x) => x !== p) : [...l, p]))}>{p}</ChoiceChip>;
             })}
           </div>
+          {babyCtx && picked.includes(BABY) && <p className="mt-2 text-caption text-ink-3 tabular-nums">{babyCtx.months}개월에 안 되는 재료와 간은 빼고 굳기를 맞춰요</p>}
           {picked.includes(FRIDGE) && <p className="mt-2 text-caption text-ink-3 tabular-nums">냉장고 {fridge.length}개 중에서 골라 써요</p>}
           <TextField wrapClass="mt-5" label="직접 적기" placeholder="예: 버터 없이, 국물 넉넉히" aria-label="바꿀 점" maxLength={150}
             value={text} onChange={(e) => setText(e.target.value)} />

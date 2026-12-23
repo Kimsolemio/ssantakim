@@ -20,6 +20,7 @@ import { TabHeader } from "../family/FamilyScreen";
 import type { FridgeDoc } from "../fridge/useFridge";
 import { itemLook } from "../fridge/FridgeVisual";
 import { MOODS, useToday } from "./useToday";
+import { BabyCard } from "../baby/BabyCard";
 
 const WAITING = ["냉장고를 둘러보는 중…", "임박 재료를 챙기는 중…", "메뉴를 고르는 중…"];
 /** 저장한 지 이만큼 지난 추천은 처음 화면(고르기)을 보여 준다 */
@@ -117,7 +118,8 @@ export function TodayTab() {
     return (
       <div style={{ paddingBottom: "calc(var(--safe-bottom) + 56px + 32px)" }}>
         <TabHeader title="오늘 뭐 먹지?" />
-        <div className="mx-5 flex items-center gap-2 rounded-control bg-surface-2 py-2 pl-4 pr-1">
+      <BabyCard invite={!!t.profile?.kidsFriendly} />
+        <div className="mx-5 mt-4 flex items-center gap-2 rounded-control bg-surface-2 py-2 pl-4 pr-1">
           <span className="min-w-0 flex-1 truncate text-caption text-ink-2 tabular-nums">{resultSummary}</span>
           <button type="button" onClick={() => setConditions(true)} disabled={busy}
             className="-my-1.5 h-11 shrink-0 rounded-control px-3 text-callout font-semibold text-accent active:opacity-60 disabled:text-ink-disabled">조건 바꾸기</button>
@@ -159,6 +161,7 @@ export function TodayTab() {
   return (
     <div style={{ paddingBottom: "calc(var(--safe-bottom) + 56px + 32px)" }}>
       <TabHeader title="오늘 뭐 먹지?" />
+      <BabyCard invite={!!t.profile?.kidsFriendly} />
       {/* 오늘 정해 둔 식단이 있으면 그게 답이라 맨 위에 */}
       <PlanSection where="top" />
 

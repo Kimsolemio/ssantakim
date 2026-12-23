@@ -4,6 +4,8 @@ import type { Recipe } from "@cook/shared";
 import { Sheet } from "../../components/Sheet";
 import { AiNotice } from "../../components/AiNotice";
 import { callWorker, ApiError } from "../../lib/api";
+import { isBabyRecipe } from "@cook/shared";
+import { useBaby } from "../baby/useBaby";
 
 type Turn = { q: string; a: string };
 type AskResponse = { answer: string; followups: string[] };
@@ -58,6 +60,7 @@ function ChefText({ text }: { text: string }) {
 export function AskSheet({ recipe, recipeKey, servings, step, fridge, onClose, top }: {
   recipe: Recipe; recipeKey: string; servings: number; step?: number | null; fridge: string[]; onClose: () => void; top?: boolean;
 }) {
+  const { ctx: babyCtx } = useBaby();
   const [turns, setTurns] = useState<Turn[]>(() => memory.get(recipeKey) ?? []);
   const [followups, setFollowups] = useState<string[]>([]);
   const [q, setQ] = useState("");
@@ -89,6 +92,7 @@ export function AskSheet({ recipe, recipeKey, servings, step, fridge, onClose, t
     abort.current = new AbortController();
     try {
       const r = await callWorker<AskResponse>("/ask", {
+        ...(babyCtx && isBabyRecipe(recipe.tags) ? { baby: babyCtx } : {}),
         recipe: { title: recipe.title, servingsBase: recipe.servingsBase, ingredients: recipe.ingredients, steps: recipe.steps, tags: recipe.tags, tips: recipe.tips },
         servings, step: step ?? null, question: text, history: turns.slice(-6), fridge: fridge.slice(0, 150),
       }, abort.current.signal);

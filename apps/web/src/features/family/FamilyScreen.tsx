@@ -16,6 +16,8 @@ import { TextField } from "../../components/ui/Field";
 import { FamilyAvatar, LargeTitleBar } from "../../components/ui/Bars";
 import { useToast } from "../../components/ui/Toast";
 import { OfflinePill } from "../../components/OfflinePill";
+import { useBaby } from "../baby/useBaby";
+import { BabySetupSheet } from "../baby/BabySetupSheet";
 
 /** 탭 화면 머리 (큰 제목 + 오른쪽 버튼 + 가족 단추) */
 export function TabHeader({ title, right }: { title: string; right?: ReactNode }) {
@@ -71,6 +73,8 @@ export function FamilyScreen({ onClose }: { onClose: () => void }) {
   const [p, setP] = useState<FamilyProfile | null>(family?.profile ?? null);
   const [editing, setEditing] = useState<ListKey | null>(null);
   const [left, setLeft] = useState<number | null>(null);
+  const { baby, months } = useBaby();
+  const [babySetup, setBabySetup] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   // 아직 보내지 않은 변경 (인분 +를 누르고 곧바로 닫아도 저장되게)
   const pending = useRef<FamilyProfile | null>(null);
@@ -134,6 +138,8 @@ export function FamilyScreen({ onClose }: { onClose: () => void }) {
               options={(["순한맛", "보통", "매운맛"] as const).map((v) => ({ value: v, label: v }))}
               onChange={(v) => save({ ...p, spicyLevel: v })} />} />
           <Row title="아이와 함께 먹어요" right={<Switch label="아이와 함께 먹어요" checked={p.kidsFriendly} onChange={(v) => save({ ...p, kidsFriendly: v })} />} />
+          <Row title="이유식 세팅" onClick={() => setBabySetup(true)}
+            right={<><span className="text-callout text-ink-2 tabular-nums">{baby ? `${months}개월` : "없음"}</span><ChevronRight size={20} aria-hidden className="shrink-0 text-ink-3" /></>} />
           <Row title="싫어하는 재료" onClick={() => setEditing("dislikes")}
             right={<><span className="max-w-[45%] truncate text-callout text-ink-2">{summary(p.dislikes)}</span><ChevronRight size={20} aria-hidden className="shrink-0 text-ink-3" /></>} />
           <Row title="늘 있는 양념" onClick={() => setEditing("staples")}
@@ -165,6 +171,7 @@ export function FamilyScreen({ onClose }: { onClose: () => void }) {
         </ul>
       </Card>
 
+      {babySetup && <BabySetupSheet baby={baby} onClose={() => setBabySetup(false)} />}
       {editing && <ListSheet k={editing} initial={p[editing]} onClose={() => setEditing(null)} onSave={(xs) => { save({ ...p, [editing]: xs }); setEditing(null); }} />}
     </FullScreen>
   );

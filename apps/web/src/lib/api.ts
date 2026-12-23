@@ -26,8 +26,17 @@ export class ApiError extends Error {
   constructor(message: string, public status: number, public code?: string) { super(message); }
 }
 
+/** 가족 설정을 함께 보낼 때 아기 이름·생일·기록은 빼고 보낸다 (이유식 기능은 개월 수 등만 따로 보낸다) */
+function withoutBaby(body: unknown): unknown {
+  const p = (body as { profile?: { baby?: unknown } | null } | null)?.profile;
+  if (!p || typeof p !== "object" || !("baby" in p)) return body;
+  const { baby: _baby, ...rest } = p;
+  return { ...(body as object), profile: rest };
+}
+
 /** Worker 호출. Firebase ID 토큰을 Authorization 헤더로 보낸다. */
-export async function callWorker<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
+export async function callWorker<T>(path: string, raw: unknown, signal?: AbortSignal): Promise<T> {
+  const body = withoutBaby(raw);
   if (isDemo) return viaDemo<T>(path, body, signal);
   const res = await postWorker(path, body, signal);
   let data: unknown = null;

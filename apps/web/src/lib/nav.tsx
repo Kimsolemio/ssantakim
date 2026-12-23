@@ -31,9 +31,14 @@ type NavState = {
   planStart: string | null;
   openPlan: (start?: string) => void;
   closePlan: () => void;
+  /** 이유식 화면 (탭 위에 뜬다). 값은 처음 보여 줄 칸 */
+  baby: BabyTab | null;
+  openBaby: (t?: BabyTab) => void;
+  closeBaby: () => void;
 };
+export type BabyTab = "today" | "foods" | "recipes" | "guide";
 
-export type GenerateRequest = { dish: string; notes?: string; auto?: boolean; servings?: number };
+export type GenerateRequest = { dish: string; notes?: string; auto?: boolean; servings?: number; /** 이유식으로 만들기 */ baby?: boolean };
 
 const NavCtx = createContext<NavState | null>(null);
 
@@ -57,10 +62,14 @@ export function NavProvider({ initialTab, children }: { initialTab: Tab; childre
   const [planStart, setPlanStart] = useState<string | null>(null);
   const openPlan = useCallback((start?: string) => setPlanStart(start ?? ""), []);
   const closePlan = useCallback(() => setPlanStart(null), []);
+  const [baby, setBaby] = useState<BabyTab | null>(null);
+  const openBaby = useCallback((t: BabyTab = "today") => setBaby(t), []);
+  const closeBaby = useCallback(() => setBaby(null), []);
   return (
     <NavCtx.Provider value={{
       tab, setTab, dropIntoFridge, fridgeDrop, consumeFridgeDrop, openReceipt, pendingReceipt, consumeReceipt, openImport, pendingImport, consumeImport,
       openGenerate, pendingGenerate, consumeGenerate, openRecipe, pendingRecipe, consumeRecipe, planStart, openPlan, closePlan,
+      baby, openBaby, closeBaby,
     }}>
       {children}
     </NavCtx.Provider>

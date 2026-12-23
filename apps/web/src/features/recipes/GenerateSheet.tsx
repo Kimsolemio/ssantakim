@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Users } from "lucide-react";
-import type { FamilyProfile, RecipeDraft } from "@cook/shared";
+import type { BabyContext, FamilyProfile, RecipeDraft } from "@cook/shared";
 import { Sheet } from "../../components/Sheet";
 import { AiNotice } from "../../components/AiNotice";
 import { AiProgress } from "../../components/ui/Ai";
@@ -22,6 +22,8 @@ type Props = {
   initialServings?: number;
   /** 열자마자 만들기 시작 ("오늘 뭐 먹지"에서 고른 메뉴) */
   autoStart?: boolean;
+  /** 이유식으로 만들기 (개월 수·알레르기·먹어 본 재료만 보낸다) */
+  baby?: BabyContext | null;
 };
 
 const WAITING = ["재료를 고르는 중…", "분량을 계산하는 중…", "조리 순서를 정리하는 중…", "팁을 적는 중…", "마무리 중…"];
@@ -36,7 +38,7 @@ function tasteLine(p: FamilyProfile): string {
 }
 
 /** 음식 이름 → AI 레시피 생성. 결과는 편집 화면으로 넘긴다. */
-export function GenerateSheet({ profile, onResult, onClose, initialDish, initialNotes, initialServings, autoStart }: Props) {
+export function GenerateSheet({ profile, onResult, onClose, initialDish, initialNotes, initialServings, autoStart, baby }: Props) {
   const [dish, setDish] = useState(initialDish ?? "");
   const [servings, setServings] = useState(initialServings ?? profile?.defaultServings ?? 2);
   const [notes, setNotes] = useState(initialNotes ?? "");
@@ -44,7 +46,7 @@ export function GenerateSheet({ profile, onResult, onClose, initialDish, initial
   const [research, setResearch] = useState(() => { try { return localStorage.getItem("cook:research") === "1"; } catch { return false; } });
   useEffect(() => { try { localStorage.setItem("cook:research", research ? "1" : "0"); } catch { /* 무시 */ } }, [research]);
   const aiInfo = useAiInfo();
-  const searching = research && aiInfo.webSearch;
+  const searching = !baby && research && aiInfo.webSearch;
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [nameErr, setNameErr] = useState<string | null>(null);
@@ -59,7 +61,9 @@ export function GenerateSheet({ profile, onResult, onClose, initialDish, initial
     setErr(null); setNameErr(null); setBusy(true);
     abort.current = new AbortController();
     try {
-      const res = await callWorker<RecipeResponse>("/recipe", { dish: dish.trim(), servings, profile, notes: notes.trim() || null, research: research && aiInfo.webSearch }, abort.current.signal);
+      const res = await callWorker<RecipeResponse>("/recipe", baby
+        ? { dish: dish.trim(), servings, notes: notes.trim() || null, baby }
+        : { dish: dish.trim(), servings, profile, notes: notes.trim() || null, research: research && aiInfo.webSearch }, abort.current.signal);
       onResult(res.recipe);
     } catch (e) {
       // 취소는 오류로 알리지 않는다 (입력은 그대로 남는다)
@@ -76,10 +80,10 @@ export function GenerateSheet({ profile, onResult, onClose, initialDish, initial
 
   return (
     <>
-      <Sheet title="음식 이름으로 만들기" onClose={() => { abort.current?.abort(); onClose(); }}
+      <Sheet title={baby ? `이유식 만들기 · ${baby.months}개월` : "음식 이름으로 만들기"} onClose={() => { abort.current?.abort(); onClose(); }}
         confirmClose={busy ? "레시피를 만드는 중이에요. 그만둘까요? (이미 쓴 AI 사용량은 돌아오지 않을 수 있어요)" : dish.trim() || notes.trim() ? "적은 내용이 사라져요. 닫을까요?" : null}
         footer={busy ? undefined : <>
-          <AiNotice what="요리 이름과 가족 취향" webSearch={searching} />
+          <AiNotice what={baby ? "요리 이름과 아기 개월 수, 알레르기, 먹어 본 재료" : "요리 이름과 가족 취향"} webSearch={searching} />
           <Button block ai className="mt-3" disabled={!workerConfigured} onClick={() => void submit()}>레시피 만들기</Button>
         </>}>
         {busy ? (
@@ -98,12 +102,12 @@ export function GenerateSheet({ profile, onResult, onClose, initialDish, initial
             </div>
             <TextField label="추가 요청" placeholder="예: 덜 맵게, 에어프라이어로" maxLength={500}
               value={notes} onChange={(e) => setNotes(e.target.value)} />
-            {aiInfo.webSearch && (
+            {!baby && aiInfo.webSearch && (
               <div className="mt-2">
                 <SwitchRow title="인기 레시피 찾아서 참고" sub="웹에서 찾아보고 출처를 함께 보여 줘요" checked={research} onChange={setResearch} />
               </div>
             )}
-            {profile && (
+            {!baby && profile && (
               <button type="button" onClick={() => setFamily(true)}
                 className="-mx-2 mt-1 flex min-h-11 items-center gap-1.5 self-start rounded-control px-2 text-left text-caption text-ink-3 active:bg-surface-2">
                 <Users size={14} aria-hidden className="shrink-0" />{tasteLine(profile)}

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Camera, ChevronRight, Receipt, Refrigerator, Search, SquarePen } from "lucide-react";
+import { Baby, Camera, ChevronRight, Receipt, Refrigerator, Search, SquarePen } from "lucide-react";
 import { StorageLocation, daysUntil, formatAmount } from "@cook/shared";
 import { useAuth } from "../../lib/auth";
 import { useFamily } from "../../lib/family";
@@ -13,6 +13,7 @@ import { josa } from "../recipes/FridgeCheck";
 import { writeErrorMessage } from "../../lib/write";
 import { sameFood } from "@cook/shared";
 import { FridgeItemForm } from "./FridgeItemForm";
+import { useBaby } from "../baby/useBaby";
 import { TabHeader } from "../family/FamilyScreen";
 import { Sheet } from "../../components/Sheet";
 import { useToast } from "../../components/ui/Toast";
@@ -62,7 +63,8 @@ export function FridgeTab() {
   const [openSignal, setOpenSignal] = useState(0);
   const searchWrap = useRef<HTMLDivElement>(null);
 
-  const { fridgeDrop, consumeFridgeDrop, pendingReceipt, consumeReceipt } = useNav();
+  const { fridgeDrop, consumeFridgeDrop, pendingReceipt, consumeReceipt, openBaby } = useNav();
+  const { baby } = useBaby();
   const { items: shopping } = useShopping(familyId);
   // 토스트의 "장보기에 담기"는 시트가 닫힌 뒤에 눌리므로 그때의 장보기 목록을 쓴다
   const shoppingRef = useRef(shopping);
@@ -144,6 +146,7 @@ export function FridgeTab() {
             <SegmentedControl role="tab" label="보기 방식" className="w-[168px]" value={view} onChange={setView}
               options={[{ value: "visual", label: "냉장고" }, { value: "list", label: "목록" }]} />
             <span className="flex-1" />
+            {baby && <IconButton aria-label="이유식에 되는 재료 보기" className="bg-surface" onClick={() => openBaby("foods")}><Baby size={20} /></IconButton>}
             <IconButton aria-label="재료 검색" className="bg-surface" onClick={() => setSearching(true)}><Search size={20} /></IconButton>
           </>
         )}

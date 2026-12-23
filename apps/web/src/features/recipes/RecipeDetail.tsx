@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowUpRight, Check, ChevronRight, Ellipsis, Folder, Pencil, Star, Timer, Trash2 } from "lucide-react";
-import { findDislikes, isStandardKey, type Ingredient, type IngredientMatch, type Recipe } from "@cook/shared";
+import { checkBabyIngredients, findDislikes, isBabyRecipe, isStandardKey, type Ingredient, type IngredientMatch, type Recipe } from "@cook/shared";
 import { FullScreen } from "../../components/FullScreen";
 import { Sheet } from "../../components/Sheet";
 import { Button } from "../../components/ui/Button";
@@ -15,6 +15,7 @@ import { CookMode } from "../cook/CookMode";
 import { UseUpSheet, type UseUpResult } from "../cook/UseUpSheet";
 import { AddToPlanSheet } from "../plan/PlanScreen";
 import { useFamily } from "../../lib/family";
+import { useBaby } from "../baby/useBaby";
 import { useAuth } from "../../lib/auth";
 import { useFridge, applyFridgeUpdates, setFridgeItemKey, type FridgeDoc } from "../fridge/useFridge";
 import { useShopping, addShoppingItems } from "../shopping/useShopping";
@@ -75,7 +76,8 @@ function ActionRow({ icon, title, value, onClick, danger, disabled }: { icon: Re
 export function RecipeDetail({ recipe, recipeId, folders, onClose, onEdit, onToggleFavorite, onMoveFolder, onDelete, onCooked, onAdapted }: Props) {
   const { familyId, family } = useFamily();
   // 우리 집 기본 인분으로 연다 (레시피가 4인분이어도 2인 가족이면 2인분)
-  const [servings, setServings] = useState(() => family?.profile.defaultServings ?? recipe.servingsBase);
+  // 이유식은 아기 한 끼 분량 그대로
+  const [servings, setServings] = useState(() => (isBabyRecipe(recipe.tags) ? recipe.servingsBase : family?.profile.defaultServings ?? recipe.servingsBase));
   const [menu, setMenu] = useState<false | "main" | "folder">(false);
   const [busy, setBusy] = useState(false);
   const [cooking, setCooking] = useState(false);
@@ -94,6 +96,13 @@ export function RecipeDetail({ recipe, recipeId, folders, onClose, onEdit, onTog
   // 냉장고·장보기를 다 불러오기 전에는 "없음"으로 잘못 보이지 않게 대조 결과를 숨긴다
   const ready = !fridgeLoading && !shoppingLoading;
   const dislikes = useMemo(() => [...new Set(findDislikes(recipe.ingredients, family?.profile.dislikes ?? []).map((h) => h.word))], [recipe.ingredients, family?.profile.dislikes]);
+  // 이유식 레시피는 저장한 뒤에도 지금 개월 수·알레르기로 다시 본다
+  const { ctx: babyCtx } = useBaby();
+  const babyBad = useMemo(() => {
+    if (!babyCtx || !isBabyRecipe(recipe.tags)) return [];
+    const c = checkBabyIngredients(recipe.ingredients.map((i) => ({ ...i, strained: !!i.note?.includes("우려서 건져요") })), babyCtx);
+    return [...c.blockers, ...c.skip].map((b) => `${b.name}(${b.verdict.label})`);
+  }, [babyCtx, recipe.ingredients, recipe.tags]);
   const staples = family?.profile.staples ?? [...DEFAULT_STAPLES];
 
   // 머리의 제목은 비워 두고, 큰 제목이 위로 사라지면 나타낸다
@@ -191,6 +200,7 @@ export function RecipeDetail({ recipe, recipeId, folders, onClose, onEdit, onTog
         <AiPill onClick={() => setAdapting({})}>레시피 바꾸기</AiPill>
         <AiPill onClick={() => setAsking(true)}>셰프에게 묻기</AiPill>
       </AiToolbar>
+      {babyBad.length > 0 && <Banner kind="danger" className="mx-5 mb-5" title="지금 아기에게 안 되는 재료가 있어요">{babyBad.join(", ")}</Banner>}
       {dislikes.length > 0 && (
         <Banner kind="warning" className="mx-5 mb-5" title={`싫어하는 재료가 있어요: ${dislikes.join(", ")}`}
           action={{ label: "빼고 바꾸기", onClick: () => setAdapting({ text: `${dislikes.join(", ")} 빼고` }) }} />

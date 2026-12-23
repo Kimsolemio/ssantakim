@@ -4,6 +4,7 @@ import type { RecipeDraft } from "@cook/shared";
 import { recipeEmoji } from "./recipeLook";
 import { useAuth } from "../../lib/auth";
 import { useFamily } from "../../lib/family";
+import { useBaby } from "../baby/useBaby";
 import { useRecipes, useFolders, createRecipe, updateRecipe, deleteRecipe, createFolder, deleteFolder, addCookedLog, type RecipeDoc } from "./useRecipes";
 import { GenerateSheet } from "./GenerateSheet";
 import { ImportSheet } from "./ImportSheet";
@@ -62,9 +63,10 @@ export function RecipesTab() {
   const { recipes, loading, error } = useRecipes(familyId);
   const [adding, setAdding] = useState(false);
   const folders = useFolders(familyId);
+  const { ctx: babyCtx } = useBaby();
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<Filter>({ kind: "all" });
-  const [generating, setGenerating] = useState<false | { dish?: string; notes?: string; auto?: boolean; servings?: number }>(false);
+  const [generating, setGenerating] = useState<false | { dish?: string; notes?: string; auto?: boolean; servings?: number; baby?: boolean }>(false);
   const [importing, setImporting] = useState<false | { initial: SharedPayload | null }>(false);
   const [draftNote, setDraftNote] = useState<string | null>(null);
   const { pendingImport, consumeImport, pendingGenerate, consumeGenerate, pendingRecipe, consumeRecipe } = useNav();
@@ -218,7 +220,7 @@ export function RecipesTab() {
         </Sheet>
       )}
       {generating && (
-        <GenerateSheet profile={family?.profile ?? null} initialDish={generating.dish} initialNotes={generating.notes} initialServings={generating.servings} autoStart={generating.auto}
+        <GenerateSheet profile={family?.profile ?? null} initialDish={generating.dish} initialNotes={generating.notes} initialServings={generating.servings} autoStart={generating.auto} baby={generating.baby ? babyCtx : null}
           onClose={() => setGenerating(false)}
           onResult={(d) => { setGenerating(false); setDraftNote(null); setDraft(d); }} />
       )}

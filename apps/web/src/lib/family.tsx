@@ -2,7 +2,7 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 import {
   doc, getDoc, updateDoc, onSnapshot, arrayUnion, writeBatch, deleteField,
 } from "firebase/firestore";
-import { Family, FamilyProfile, makeInviteCode } from "@cook/shared";
+import { BabyProfile, Family, FamilyProfile, makeInviteCode, type TriedFood } from "@cook/shared";
 import { getDb } from "./firebase";
 import { setApiFamily } from "./api";
 import { useAuth } from "./auth";
@@ -15,6 +15,12 @@ type FamilyState = {
   joinFamily: (code: string) => Promise<void>;
   leaveToSwitch: () => Promise<void>;
   updateProfile: (profile: FamilyProfile) => Promise<void>;
+  /** 이유식 세팅 저장 (처음이면 만들고, 있으면 바뀐 칸만). null 이면 지운다 */
+  saveBaby: (patch: Partial<Omit<BabyProfile, "tried">> | null) => Promise<void>;
+  /** 아이하루에서 가져와 합친 것으로 통째로 바꾼다 */
+  replaceBaby: (b: BabyProfile) => Promise<void>;
+  /** 먹어 본 재료 한 가지 기록 (null 이면 지운다). 두 사람이 동시에 적어도 서로 덮지 않는다 */
+  setTried: (foodId: string, t: TriedFood | null) => Promise<void>;
 };
 
 const FamilyCtx = createContext<FamilyState | null>(null);
@@ -134,11 +140,32 @@ export function FamilyProvider({ children }: { children: ReactNode }) {
 
   const updateProfile = async (profile: FamilyProfile) => {
     if (!familyId) throw new Error("가족이 없습니다");
-    await updateDoc(doc(getDb(), "families", familyId), { profile: FamilyProfile.parse(profile) });
+    // 칸마다 따로 보낸다: 설정 화면을 열어 둔 사이 다른 가족이 적은 이유식 기록(baby)을 덮어쓰지 않게
+    const { baby: _baby, ...rest } = FamilyProfile.parse(profile);
+    await updateDoc(doc(getDb(), "families", familyId), Object.fromEntries(Object.entries(rest).map(([k, v]) => [`profile.${k}`, v])));
+  };
+
+  const saveBaby: FamilyState["saveBaby"] = async (patch) => {
+    if (!familyId) throw new Error("가족이 없습니다");
+    const ref = doc(getDb(), "families", familyId);
+    if (patch === null) { await updateDoc(ref, { "profile.baby": deleteField() }); return; }
+    const cur = family?.profile.baby;
+    if (!cur) { await updateDoc(ref, { "profile.baby": BabyProfile.parse(patch) }); return; }
+    const next = BabyProfile.parse({ ...cur, ...patch });
+    await updateDoc(ref, Object.fromEntries((Object.keys(patch) as (keyof typeof patch)[]).map((k) => [`profile.baby.${k}`, next[k]])));
+  };
+  const replaceBaby: FamilyState["replaceBaby"] = async (b) => {
+    if (!familyId) throw new Error("가족이 없습니다");
+    await updateDoc(doc(getDb(), "families", familyId), { "profile.baby": BabyProfile.parse(b) });
+  };
+  const setTried: FamilyState["setTried"] = async (foodId, t) => {
+    if (!familyId) throw new Error("가족이 없습니다");
+    if (!/^[a-z0-9_]{1,40}$/.test(foodId)) throw new Error("재료를 알 수 없어요");
+    await updateDoc(doc(getDb(), "families", familyId), { [`profile.baby.tried.${foodId}`]: t ?? deleteField() });
   };
 
   return (
-    <FamilyCtx.Provider value={{ familyId, family, loading, createFamily, joinFamily, leaveToSwitch, updateProfile }}>
+    <FamilyCtx.Provider value={{ familyId, family, loading, createFamily, joinFamily, leaveToSwitch, updateProfile, saveBaby, replaceBaby, setTried }}>
       {children}
     </FamilyCtx.Provider>
   );

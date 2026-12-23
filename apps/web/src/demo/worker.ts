@@ -1,11 +1,11 @@
 /** 체험판 전용: AI 서버(Worker) 대신 미리 준비한 예시 답을 조금 기다렸다 돌려준다 */
-import { addDays, localDate, type RecipeDraft } from "@cook/shared";
+import { BABY_RECIPES, addDays, babyRecipeDraft, babyRecipeReady, checkBabyRecipe, localDate, sameFood, type BabyContext, type RecipeDraft } from "@cook/shared";
 import { demoRecipeFor, DEMO_RECIPES } from "./recipes";
 
 type Body = Record<string, unknown> & {
   dish?: string; servings?: number; research?: boolean; url?: string; text?: string; images?: unknown[];
   question?: string; step?: number | null; instruction?: string; recipe?: RecipeDraft; missing?: { name: string }[];
-  fridge?: string[]; names?: string[]; items?: { name: string }[]; mustUse?: string[]; exclude?: string[]; mood?: string; avoid?: string[]; mode?: string;
+  fridge?: string[]; names?: string[]; items?: { name: string }[]; mustUse?: string[]; exclude?: string[]; mood?: string; avoid?: string[]; mode?: string; baby?: BabyContext;
 };
 
 export class DemoHttpError extends Error { constructor(public status: number, message: string, public code?: string) { super(message); } }
@@ -51,6 +51,10 @@ export async function demoWorker<T>(path: string, body: Body = {}, signal?: Abor
     case "/usage": return { today: { used: 0, limit: 40, familyUsed: 0, familyLimit: 150, remaining: 40 } } as T;
     case "/normalize": return reply(150, { items: (body.names ?? []).map((name) => ({ name, key: KEYS[name.replace(/\s/g, "")] ?? name })) });
     case "/recipe": {
+      if (body.baby) {
+        const r = BABY_RECIPES.find((x) => x.title === body.dish) ?? BABY_RECIPES[0];
+        return reply(1600, { recipe: { ...babyRecipeDraft(r), source: { type: "generated" } }, usage: { input: 0, output: 0 } });
+      }
       const r = demoRecipeFor(String(body.dish ?? ""), Number(body.servings ?? 2));
       const recipe = body.research ? { ...r, source: { type: "generated", refs: [{ url: "https://www.10000recipe.com/", title: "만개의레시피 (체험판 예시)" }] } } : r;
       return reply(body.research ? 2600 : 1600, { recipe, usage: { input: 0, output: 0 } });
@@ -84,6 +88,15 @@ export async function demoWorker<T>(path: string, body: Body = {}, signal?: Abor
       return reply(1200, { items: (body.missing ?? []).map((m, i) => ({ ingredient: m.name, skippable: true, options: [{ name: fridge[i] ?? "비슷한 재료", fromFridge: !!fridge[i], amount: "조금", how: "체험판 예시: 비슷한 역할을 해요" }] })) });
     }
     case "/suggest": {
+      if (body.baby) {
+        const b = body.baby;
+        const fridge = body.items ?? [];
+        const has = (n: string) => fridge.find((f) => sameFood({ name: f.name, key: f.name }, { name: n, key: n }));
+        const list = BABY_RECIPES.filter((r) => !["broth", "water"].includes(r.kind) && !(body.avoid ?? []).includes(r.title) && babyRecipeReady(checkBabyRecipe(r, b), b.months))
+          .map((r) => { const ings = r.ingredients.filter((i) => !/쌀|^물$|분유물|밥/.test(i.name) && !i.optional); return { r, uses: ings.map((i) => has(i.name)?.name).filter((x): x is string => !!x), missing: ings.filter((i) => !has(i.name)).map((i) => i.name) }; })
+          .sort((x, y) => y.uses.length - y.missing.length - (x.uses.length - x.missing.length)).slice(0, 3);
+        return reply(1400, { suggestions: list.map(({ r, uses, missing }) => ({ title: r.title, reason: "개월 수에 맞고 냉장고 재료를 쓸 수 있어요 (체험판 예시)", uses, missing, timeMinutes: 30, difficulty: "쉬움", tags: ["이유식"] })), dropped: 0 });
+      }
       const names = (body.items ?? []).map((i) => i.name);
       const second = (body.avoid ?? []).length > 0;
       const titles = second ? ["고등어 김치찜", "두부 부침", "감자조림", "대파 라면", "삼겹살 숙주볶음"] : ["고등어구이", "애호박 된장찌개", "삼겹살 김치볶음", "계란말이", "감자전"];
