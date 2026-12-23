@@ -253,6 +253,37 @@ describe("/recipe with Claude", () => {
     expect(calls[1].body.fallbacks).toBeUndefined();
   });
 
+  it("throws away an answer that never matched the format and asks once more", async () => {
+    let n = 0;
+    const calls = stubFetch(() => jsonResponse(++n === 1
+      ? claudeMessage("{\"title\":", { stop_reason: "schema_enforcement_failed" })
+      : claudeMessage(JSON.stringify(SAMPLE_RECIPE))));
+    const r = await recipeReq(env);
+    expect(r.status).toBe(200);
+    const j = await r.json() as any;
+    expect(j.recipe.title).toBe("알리오올리오");
+    expect(j.usage).toEqual({ input: 2400, output: 4800 });   // 버린 답의 요금도 센다
+    expect(calls).toHaveLength(2);
+    expect(calls[1].body).toEqual(calls[0].body);
+  });
+
+  it("does not use an off-format answer even when it happens to be valid JSON", async () => {
+    const calls = stubFetch(() => jsonResponse(claudeMessage(JSON.stringify(SAMPLE_RECIPE), { stop_reason: "schema_enforcement_failed" })));
+    const r = await recipeReq(env);
+    expect(r.status).toBe(502);
+    expect((await r.json() as any).error).toMatch(/정해진 형식으로 답하지 못했어요/);
+    expect(calls).toHaveLength(2);   // 두 번까지만
+  });
+
+  it("does not try the fallback beta again after it was rejected", async () => {
+    let n = 0;
+    const calls = stubFetch(() => (++n === 1
+      ? jsonResponse({ type: "error", error: { type: "invalid_request_error", message: "fallbacks: unsupported" } }, 400)
+      : jsonResponse(n === 2 ? claudeMessage("", { stop_reason: "schema_enforcement_failed", content: [] }) : claudeMessage(JSON.stringify(SAMPLE_RECIPE)))));
+    expect((await recipeReq(env)).status).toBe(200);
+    expect(calls.map((c) => c.body.fallbacks)).toEqual(["default", undefined, undefined]);
+  });
+
   it("shows the API's own reason when the key is not allowed", async () => {
     stubFetch(() => jsonResponse({ type: "error", error: { type: "permission_error", message: "model not allowed in this workspace" } }, 403));
     const r = await recipeReq(env);
@@ -378,6 +409,18 @@ describe("too long input", () => {
 describe("refund policy", () => {
   it("keeps the charge when the AI already produced (truncated) output", async () => {
     stubFetch(() => jsonResponse(claudeMessage("{", { stop_reason: "max_tokens" })));
+    const m = new Map<string, string>();
+    const kv = { get: async (k: string) => m.get(k) ?? null, put: async (k: string, v: string) => { m.set(k, v); } } as unknown as KVNamespace;
+    const r = await recipeReq({ ...baseEnv, ANTHROPIC_API_KEY: "k", USAGE: kv });
+    expect(r.status).toBe(502);
+    expect([...m.values()]).toContain("1");
+  });
+
+  it("keeps the charge when the second try after an off-format answer cannot be made", async () => {
+    let n = 0;
+    stubFetch(() => (++n === 1
+      ? jsonResponse(claudeMessage("{", { stop_reason: "schema_enforcement_failed" }))
+      : jsonResponse({ type: "error", error: { type: "authentication_error", message: "invalid x-api-key" } }, 401)));
     const m = new Map<string, string>();
     const kv = { get: async (k: string) => m.get(k) ?? null, put: async (k: string, v: string) => { m.set(k, v); } } as unknown as KVNamespace;
     const r = await recipeReq({ ...baseEnv, ANTHROPIC_API_KEY: "k", USAGE: kv });

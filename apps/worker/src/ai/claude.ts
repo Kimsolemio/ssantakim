@@ -12,6 +12,12 @@ const supportsFallbacks = (model: string) => !/haiku/i.test(model);
 /** 안전 분류기가 거절하면 같은 호출 안에서 알맞은 대체 모델로 다시 시도한다 */
 const FALLBACK_BETA = "server-side-fallback-2026-07-01";
 
+/**
+ * 5.6 모델부터: 답이 끝내 JSON 형식에 맞지 않으면 오류가 아니라 200 응답에 이 표시를 달아 보낸다.
+ * 설치된 SDK의 타입에는 아직 없는 값이라 글자로 비교한다
+ */
+const offSchema = (m: Anthropic.Beta.BetaMessage) => (m.stop_reason as string | null) === "schema_enforcement_failed";
+
 function toClaudeContent(part: AiPart): Anthropic.Beta.BetaContentBlockParam {
   if (part.type === "text") return { type: "text", text: part.text };
   if (part.type === "youtube") throw new GenerationError("Claude는 유튜브 영상을 직접 볼 수 없습니다 (Gemini 키 필요)", 500);
@@ -66,24 +72,39 @@ export function claudeProvider(opts: { apiKey: string; model?: string; fetch?: t
         output_config: { effort: req.effort ?? "medium", format: { type: "json_schema" as const, schema: req.schema } },
       };
 
-      let msg: Anthropic.Beta.BetaMessage;
-      try {
-        msg = supportsFallbacks(model)
-          ? await client.beta.messages.create({ ...base, betas: [FALLBACK_BETA], fallbacks: "default" })
-          : await client.beta.messages.create(base);
-      } catch (e) {
-        const rejected = e instanceof Anthropic.BadRequestError || e instanceof Anthropic.PermissionDeniedError;
-        if (!rejected || !supportsFallbacks(model)) throw mapError(e);
-        // 대체 모델 기능(베타)이 거부되는 경우(400, 이 키에 안 열린 경우 403)를 대비해 한 번은 일반 요청으로 다시 시도한다
-        console.warn(JSON.stringify({ ai: "claude", retryWithoutFallbacks: true, reason: e.message }));
-        try { msg = await client.beta.messages.create(base); } catch (e2) { throw mapError(e2); }
+      let plain = !supportsFallbacks(model);
+      const send = async (): Promise<Anthropic.Beta.BetaMessage> => {
+        try {
+          return plain
+            ? await client.beta.messages.create(base)
+            : await client.beta.messages.create({ ...base, betas: [FALLBACK_BETA], fallbacks: "default" });
+        } catch (e) {
+          const rejected = e instanceof Anthropic.BadRequestError || e instanceof Anthropic.PermissionDeniedError;
+          if (!rejected || plain) throw mapError(e);
+          // 대체 모델 기능(베타)이 거부되는 경우(400, 이 키에 안 열린 경우 403)를 대비해 한 번은 일반 요청으로 다시 시도한다
+          console.warn(JSON.stringify({ ai: "claude", retryWithoutFallbacks: true, reason: e.message }));
+          plain = true;
+          try { return await client.beta.messages.create(base); } catch (e2) { throw mapError(e2); }
+        }
+      };
+
+      let msg = await send();
+      const usage = usageOf(msg.usage);
+      if (offSchema(msg)) {
+        // 그 답은 잘려 있을 수 있어 버리고, 같은 요청을 한 번만 다시 보낸다 (다시 보내면 되는 경우가 많다)
+        console.warn(JSON.stringify({ ai: "claude", offSchema: true, model: msg.model }));
+        // 첫 번은 이미 요금이 나갔다: 두 번째를 못 불러도 사용량을 돌려주지 않는다
+        try { msg = await send(); } catch (e) { if (e instanceof GenerationError) e.billed = true; throw e; }
+        const again = usageOf(msg.usage);
+        usage.input += again.input; usage.output += again.output;
+        if (offSchema(msg)) throw billedError("AI가 정해진 형식으로 답하지 못했어요. 다시 시도해 주세요", 502);
       }
 
       if (msg.stop_reason === "refusal") throw billedError("AI가 이 요청에 응답할 수 없다고 판단했습니다", 422);
       if (msg.stop_reason === "max_tokens") throw billedError("응답이 너무 길어 잘렸습니다. 다시 시도하세요", 502);
       const text = msg.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("");
       if (!text) throw billedError("AI가 빈 응답을 보냈습니다. 다시 시도하세요", 502);
-      return { text, model: msg.model, usage: usageOf(msg.usage) };
+      return { text, model: msg.model, usage };
     },
 
     /**

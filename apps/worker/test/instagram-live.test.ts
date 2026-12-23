@@ -147,7 +147,7 @@ describe.skipIf(!url)("live Instagram", () => {
   }, 180_000);
 
   it.skipIf(!key)("imports the link like the app does, then reads the reel's frames", async () => {
-    const env = { ANTHROPIC_API_KEY: key!, AI_PROVIDER: "claude", CLAUDE_MODEL: process.env.COOK_CLAUDE_MODEL || "claude-sonnet-5-5" };
+    const env = { ANTHROPIC_API_KEY: key!, AI_PROVIDER: "claude", CLAUDE_MODEL: process.env.COOK_CLAUDE_MODEL || "claude-sonnet-5-6" };
     const probe = process.env.COOK_PROBE_URL, probeToken = process.env.COOK_PROBE_TOKEN;
     // 영상과 캡션: Cloudflare 임시 Worker가 있으면 진짜 서버와 같은 곳에서 받고, 없으면 이 컴퓨터에서 앱처럼 링크부터
     let caption: string | null = null, bytes: Uint8Array | null = null;
