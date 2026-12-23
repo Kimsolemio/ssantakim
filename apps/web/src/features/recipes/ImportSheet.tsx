@@ -11,7 +11,7 @@ import { AiProgress } from "../../components/ui/Ai";
 import { callWorker, callWorkerBlob, noVideoAi, uploadWorker, videoAiAvailable, workerConfigured, ApiError } from "../../lib/api";
 import { prepareImage, type PreparedImage } from "../../lib/image";
 import { extractFrames } from "../../lib/videoFrames";
-import type { SharedPayload } from "../../lib/share";
+import { firstUrl, type SharedPayload } from "../../lib/share";
 
 /** video: 인스타 릴스라 영상을 받아 장면으로 더 볼 수 있다 (caption 은 장면과 함께 보낸다) */
 type ImportResponse = { result: ImportResult; via: string; provider: string; model: string; video?: { caption: string | null } };
@@ -208,7 +208,8 @@ export function ImportSheet({ initial, onClose, onResult, onMakeWithAi }: Props)
   const importPaste = async () => {
     // 이 영상의 장면을 하나도 빼지 않고 그대로 올렸으면 먼저 영상을 통째로 (소리까지). 서버가 못 보면 아래의 장면 사진으로.
     // 장면을 뺐으면(보이기 싫은 장면일 수 있다) 영상 전체를 보내지 않는다
-    const wholeVideo = !!video && images.length === video.frames.size && images.every((i) => video.frames.has(i.previewUrl))
+    // 함께 보낼 글이 길면 주소에 다 싣지 못해 잘린다: 글을 통째로 보내는 장면 사진 쪽으로
+    const wholeVideo = !!video && text.trim().length <= VIDEO_TEXT_MAX && images.length === video.frames.size && images.every((i) => video.frames.has(i.previewUrl))
       && video.file.size <= MAX_VIDEO_UPLOAD && VIDEO_TYPES.has((video.file.type || "video/mp4").toLowerCase());
     if (video && wholeVideo) {
       // 서버에 묻는 동안에도 취소할 수 있게
@@ -244,12 +245,16 @@ export function ImportSheet({ initial, onClose, onResult, onMakeWithAi }: Props)
     try {
       const room = Math.min(MAX_PHOTOS - photos, MAX_IMAGES - images.length);
       const next: Shot[] = [];
-      for (const f of Array.from(files).slice(0, room)) next.push(await prepareImage(f));
+      // 한 장이 안 열려도 나머지는 넣는다
+      let failed = 0, why = "";
+      for (const f of Array.from(files).slice(0, room)) {
+        try { next.push(await prepareImage(f)); } catch (e) { failed++; why = e instanceof Error ? e.message : ""; }
+      }
       if (!alive.current) { next.forEach((i) => URL.revokeObjectURL(i.previewUrl)); return; }
       addShots(next);
       setMiss(null); setInfo(null);
-    } catch (e) { setErr(e instanceof Error ? e.message : "사진을 처리하지 못했습니다"); }
-    finally { if (fileRef.current) fileRef.current.value = ""; }
+      setErr(failed === 0 ? null : next.length ? `사진 ${failed}장은 열지 못해 빼고 넣었어요` : why || "사진을 처리하지 못했습니다");
+    } finally { if (fileRef.current) fileRef.current.value = ""; }
   };
 
   const addVideo = async (files: FileList | null) => {
@@ -269,7 +274,7 @@ export function ImportSheet({ initial, onClose, onResult, onMakeWithAi }: Props)
   };
 
   const pasteFromClipboard = async () => {
-    try { const t = await navigator.clipboard.readText(); if (t) { setUrl(t.trim()); setUrlErr(null); setMiss(null); } }
+    try { const t = await navigator.clipboard.readText(); if (t) { setUrl(firstUrl(t) ?? t.trim()); setUrlErr(null); setMiss(null); } }
     catch { setUrlErr("붙여넣기 권한이 없어요. 칸을 길게 눌러 붙여넣어 주세요."); }
   };
 

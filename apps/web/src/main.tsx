@@ -12,17 +12,27 @@ captureShareFromLocation();
 // 체험판은 링크로 여는 페이지라 확인 창(confirm)이 뜨지 않는다 → 묻는 곳은 '예'로 진행
 if (import.meta.env.VITE_DEMO === "1") window.confirm = () => true;
 
+/** 지금 새로 고치면 잃는 것이 있는가: 요리 중(타이머), 열어 둔 화면·시트, 쓰던 글, 돌고 있는 AI */
+const inUse = () =>
+  !!document.querySelector("[data-cooking],[data-sheet],[data-fullscreen],[data-ai-busy]")
+  || [...document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input:not([type=checkbox]):not([type=radio]):not([type=file]),textarea")].some((el) => el === document.activeElement || el.value.trim() !== "");
+/** 새 버전이 준비됐다: 쓰는 중이면 기다렸다가, 손을 뗐을 때 새로 고친다 */
+let waiting: ReturnType<typeof setInterval> | undefined;
+function reloadWhenIdle() {
+  if (!inUse()) { location.reload(); return; }
+  waiting ??= setInterval(() => { if (!inUse()) { clearInterval(waiting); location.reload(); } }, 3000);
+}
+
 // 홈 화면 앱은 다시 열어도 새로 고침되지 않을 때가 많아, 10분 넘게 떠나 있다가 돌아오면 새 버전을 확인한다.
-// 새 버전이 있으면 화면이 새로 고쳐지므로, 요리 모드 중(타이머가 메모리에만 있다)에는 확인하지 않는다
 registerSW({
   immediate: true,
+  onNeedReload: reloadWhenIdle,
   onRegisteredSW(_url, reg) {
     if (!reg) return;
     let hiddenAt = 0;
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "hidden") { hiddenAt = Date.now(); return; }
       if (!hiddenAt || Date.now() - hiddenAt < 10 * 60_000 || !navigator.onLine) return;
-      if (document.querySelector("[data-cooking]")) return;
       void reg.update().catch(() => {});
     });
   },

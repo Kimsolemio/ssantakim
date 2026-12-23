@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { ChevronRight, Plus, Receipt, ShoppingBasket, X } from "lucide-react";
 import {
   DEFAULT_SHELF_DAYS, FoodCategory, StorageLocation, Unit, addDays, defaultLocation, formatAmount, guessFood, localDate, provisionalKey,
@@ -7,6 +7,7 @@ import { useAuth } from "../../lib/auth";
 import { useFamily } from "../../lib/family";
 import { useNav } from "../../lib/nav";
 import { normalizeKeysInBackground } from "../../lib/normalize";
+import { writeErrorMessage } from "../../lib/write";
 import { Sheet } from "../../components/Sheet";
 import { Banner } from "../../components/ui/Banner";
 import { BottomBar } from "../../components/ui/Bars";
@@ -108,6 +109,7 @@ export function ShoppingTab() {
       void normalizeKeysInBackground(familyId, "shopping_items", res.added);
       setText("");
       if (res.merged) toast.show(`이미 있는 ${parsed.name}에 양을 더했어요`, { kind: "done", raised });
+    } catch (e2) { toast.show(writeErrorMessage(e2), { kind: "error", raised });
     } finally { setBusy(false); }
   };
 
@@ -208,8 +210,9 @@ export function ShoppingTab() {
       {editing && (
         <EditShoppingSheet item={editing} onClose={() => setEditing(null)}
           onSave={async (patch) => {
+            if (Object.keys(patch).length === 0) return;
             const renamed = await updateShoppingItem(familyId, editing.id, patch, editing);
-            if (renamed) void normalizeKeysInBackground(familyId, "shopping_items", [{ id: editing.id, name: patch.name }]);
+            if (renamed && patch.name) void normalizeKeysInBackground(familyId, "shopping_items", [{ id: editing.id, name: patch.name }]);
           }} />
       )}
     </div>
@@ -232,16 +235,20 @@ function MoveToFridgeSheet({ items, onClose, onConfirm }: { items: ShoppingDoc[]
   const [err, setErr] = useState<string | null>(null);
   const [edit, setEdit] = useState<string | null>(null);
   const set = (id: string, p: Partial<MoveRow>) => setRows((l) => l.map((r) => (r.id === id ? { ...r, ...p } : r)));
-  const editingRow = rows.find((r) => r.id === edit) ?? null;
-  const byLocation = StorageLocation.options.map((loc) => ({ loc, list: rows.filter((r) => r.location === loc) })).filter((g) => g.list.length > 0);
+  // 시트를 연 사이 다른 가족이 이미 넣었거나 체크를 푼 줄은 뺀다 (두 번 들어가지 않게). 저장하는 동안은 화면을 그대로 둔다
+  const saving = useRef<MoveRow[] | null>(null);
+  const shown = saving.current ?? rows.filter((r) => items.some((i) => i.id === r.id));
+  const editingRow = shown.find((r) => r.id === edit) ?? null;
+  const byLocation = StorageLocation.options.map((loc) => ({ loc, list: shown.filter((r) => r.location === loc) })).filter((g) => g.list.length > 0);
 
   const confirm = async () => {
+    saving.current = shown;
     setBusy(true); setErr(null);
     try {
-      await onConfirm(rows.map((r) => ({ name: r.name, key: r.key, qty: r.qty, unit: r.unit, location: r.location, expiresAt: r.expiresAt, expiresEstimated: r.estimated && !!r.expiresAt,
-        memo: r.memo, category: r.category, emoji: r.emoji, source: "manual", purchasedAt: today })), rows.map((r) => r.id));
+      await onConfirm(shown.map((r) => ({ name: r.name, key: r.key, qty: r.qty, unit: r.unit, location: r.location, expiresAt: r.expiresAt, expiresEstimated: r.estimated && !!r.expiresAt,
+        memo: r.memo, category: r.category, emoji: r.emoji, source: "manual", purchasedAt: today })), shown.map((r) => r.id));
       onClose();
-    } catch (e) { setErr(e instanceof Error ? e.message : "넣지 못했어요"); setBusy(false); }
+    } catch (e) { saving.current = null; setErr(writeErrorMessage(e)); setBusy(false); }
   };
 
   return (
@@ -249,10 +256,10 @@ function MoveToFridgeSheet({ items, onClose, onConfirm }: { items: ShoppingDoc[]
       <Sheet title="냉장고에 넣기" onClose={onClose} flush footer={
         <>
           {err && <p role="alert" className="mb-2 text-caption text-danger">{err}</p>}
-          <Button block loading={busy} onClick={() => void confirm()}>{rows.length}개 넣기</Button>
+          <Button block loading={busy} disabled={shown.length === 0} onClick={() => void confirm()}>{shown.length}개 넣기</Button>
         </>
       }>
-        <p className="px-5 text-caption text-ink-3">기한은 어림값이에요. 눌러서 고칠 수 있어요</p>
+        <p className="px-5 text-caption text-ink-3">{shown.length ? "기한은 어림값이에요. 눌러서 고칠 수 있어요" : "다른 가족이 이미 냉장고에 넣었어요"}</p>
         {byLocation.map((g) => (
           <section key={g.loc}>
             <GroupLabel>{g.loc}</GroupLabel>
@@ -290,15 +297,25 @@ function MoveToFridgeSheet({ items, onClose, onConfirm }: { items: ShoppingDoc[]
   );
 }
 
-function EditShoppingSheet({ item, onClose, onSave }: { item: ShoppingDoc; onClose: () => void; onSave: (p: { name: string; qty: number | null; unit: Unit; memo?: string }) => Promise<void> }) {
+function EditShoppingSheet({ item, onClose, onSave }: { item: ShoppingDoc; onClose: () => void; onSave: (p: { name?: string; qty?: number | null; unit?: Unit; memo?: string }) => Promise<void> }) {
   const [name, setName] = useState(item.name);
   const [qty, setQty] = useState(item.qty != null ? String(item.qty) : "");
   const [unit, setUnit] = useState<Unit>(item.unit);
   const [memo, setMemo] = useState(item.memo ?? "");
   const [busy, setBusy] = useState(false);
+  const toast = useToast();
+  // 처음 열었을 때의 값과 견줘 바뀐 칸만 보낸다 (그사이 다른 가족이 더한 양을 덮지 않게)
+  const [was] = useState(item);
   const save = async () => {
     setBusy(true);
-    try { await onSave({ name: name.trim(), qty: qty === "" ? null : Number(qty), unit, memo: memo.trim() }); onClose(); }
+    const n = qty.trim() === "" ? null : Math.max(0, Number(qty));
+    const next = { name: name.trim(), qty: n != null && Number.isFinite(n) ? n : null, unit, memo: memo.trim() };
+    // 양과 단위는 한 쌍: 단위만 바꿔도 함께 보낸다
+    const amount = next.qty !== was.qty || next.unit !== was.unit;
+    try {
+      await onSave({ ...(next.name !== was.name ? { name: next.name } : {}), ...(amount ? { qty: next.qty, unit: next.unit } : {}), ...(next.memo !== (was.memo ?? "") ? { memo: next.memo } : {}) });
+      onClose();
+    } catch (e) { toast.show(writeErrorMessage(e), { kind: "error" }); }
     finally { setBusy(false); }
   };
   return (

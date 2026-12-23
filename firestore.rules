@@ -51,7 +51,10 @@ service cloud.firestore {
         && getAfter(/databases/$(database)/documents/invites/$(request.resource.data.inviteCode)).data.familyId == familyId;
       allow update: if signedIn() && (
         (isMember(familyId)
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'profile']))
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'profile'])
+          // 모양이 깨진 값은 가족 모두의 앱을 못 열게 만든다
+          && request.resource.data.name is string && request.resource.data.name.size() <= 200
+          && request.resource.data.profile is map)
         || (isMember(familyId)
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberEmails'])
           && ownEmailEntry())

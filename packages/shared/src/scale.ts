@@ -13,9 +13,9 @@ export function scaleQty(qty: number | null, unit: Unit, base: number, target: n
 }
 
 function roundQty(raw: number, unit: Unit): number {
-  // 숟가락·개수: 0.5 단위, 아주 적은 양은 1/4까지
+  // 숟가락·개수: 0.5 단위, 1보다 적으면 1/4 단위 (1/3컵의 두 배가 반 컵으로 줄지 않게)
   if (SPOON_UNITS.has(unit) || COUNT_UNITS.has(unit)) {
-    if (raw < 0.5) return Math.max(0.25, Math.round(raw * 4) / 4);
+    if (raw < 1) return Math.max(0.25, Math.round(raw * 4) / 4);
     return Math.round(raw * 2) / 2;
   }
   if (raw >= 100) return Math.round(raw);
@@ -38,7 +38,8 @@ export function formatQty(qty: number | null): string {
   if (Number.isInteger(qty)) return String(qty);
   if (qty === 0.25) return "1/4";
   if (qty === 0.75) return "3/4";
-  return String(Math.round(qty * 10) / 10);
+  // 셈 단위는 1/4씩 센다 (1.25개)
+  return String(Number.isInteger(qty * 4) ? qty : Math.round(qty * 10) / 10);
 }
 
 /** "200g", "2개", "1.5큰술", 기타 단위는 수량만 */

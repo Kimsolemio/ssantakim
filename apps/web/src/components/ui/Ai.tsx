@@ -42,7 +42,7 @@ export function AiProgress({ messages, typical, onCancel, size = "lg", icon, cla
   const msg = messages[Math.min(Math.floor(sec / 6), messages.length - 1)] ?? "AI가 일하는 중…";
   if (size === "sm") {
     return (
-      <div role="status" aria-live="polite" className={`flex items-center gap-3 rounded-card bg-surface py-3 pl-4 pr-2 ${className}`}>
+      <div data-ai-busy role="status" aria-live="polite" className={`flex items-center gap-3 rounded-card bg-surface py-3 pl-4 pr-2 ${className}`}>
         <LoaderCircle size={24} className="shrink-0 animate-spin text-accent" aria-hidden />
         <span className="min-w-0 flex-1 text-callout text-ink">{msg} <span aria-hidden className="text-ink-3 tabular-nums">{sec}초</span></span>
         {onCancel && <Button variant="ghost" size="md" onClick={onCancel}>취소</Button>}
@@ -50,7 +50,7 @@ export function AiProgress({ messages, typical, onCancel, size = "lg", icon, cla
     );
   }
   return (
-    <div role="status" aria-live="polite" className={`flex flex-col items-center px-8 py-16 text-center ${className}`}>
+    <div data-ai-busy role="status" aria-live="polite" className={`flex flex-col items-center px-8 py-16 text-center ${className}`}>
       {icon ?? <LoaderCircle size={32} className="animate-spin text-accent" aria-hidden />}
       <p className="mt-5 text-headline text-ink">{msg}</p>
       <p aria-hidden className="mt-1 text-caption text-ink-3 tabular-nums">{sec}초{typical ? ` · ${typical}` : ""}</p>

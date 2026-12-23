@@ -5,6 +5,7 @@ import {
 import { BabyProfile, Family, FamilyProfile, makeInviteCode, type TriedFood } from "@cook/shared";
 import { getDb } from "./firebase";
 import { setApiFamily } from "./api";
+import { isOffline } from "./online";
 import { useAuth } from "./auth";
 
 type FamilyState = {
@@ -14,7 +15,8 @@ type FamilyState = {
   createFamily: (name: string) => Promise<void>;
   joinFamily: (code: string) => Promise<void>;
   leaveToSwitch: () => Promise<void>;
-  updateProfile: (profile: FamilyProfile) => Promise<void>;
+  /** 바뀐 칸만 보낸다 (다른 가족이 그사이 바꾼 칸을 덮지 않게) */
+  updateProfile: (patch: Partial<Omit<FamilyProfile, "baby">>) => Promise<void>;
   /** 이유식 세팅 저장 (처음이면 만들고, 있으면 바뀐 칸만). null 이면 지운다 */
   saveBaby: (patch: Partial<Omit<BabyProfile, "tried">> | null) => Promise<void>;
   /** 아이하루에서 가져와 합친 것으로 통째로 바꾼다 */
@@ -85,8 +87,12 @@ export function FamilyProvider({ children }: { children: ReactNode }) {
   /** 새 가족을 만들거나 들어갈 때: 예전 시도 기록을 지워 다시 적을 수 있게 */
   const freshStart = () => { leaving.current = null; tried.current.clear(); };
 
+  // 서버가 확정해야 끝나는 일들: 끊긴 채로 누르면 버튼이 끝없이 돈다
+  const needOnline = () => { if (isOffline()) throw new Error("인터넷이 끊겨 있어요. 연결되면 다시 해 주세요"); };
+
   const createFamily = async (name: string) => {
     if (!user) throw new Error("로그인이 필요합니다");
+    needOnline();
     freshStart();
     const db = getDb();
     const id = crypto.randomUUID();
@@ -107,6 +113,7 @@ export function FamilyProvider({ children }: { children: ReactNode }) {
 
   const joinFamily = async (codeRaw: string) => {
     if (!user) throw new Error("로그인이 필요합니다");
+    needOnline();
     const code = codeRaw.trim().toUpperCase();
     if (!/^[A-Z2-9]{6}$/.test(code)) throw new Error("올바른 초대 코드를 입력해주세요");
     freshStart();
@@ -126,6 +133,7 @@ export function FamilyProvider({ children }: { children: ReactNode }) {
 
   const leaveToSwitch = async () => {
     if (!user) return;
+    needOnline();
     // 떠나는 가족에서 내 이메일 칸을 지운다 (내 권한으로 그 가족이 AI를 계속 쓰지 않게). 실패해도 떠나기는 한다.
     // 지우는 동안 위의 등록이 다시 적지 않게 먼저 표시해 둔다
     if (familyId) {
@@ -138,11 +146,11 @@ export function FamilyProvider({ children }: { children: ReactNode }) {
     tried.current.clear();
   };
 
-  const updateProfile = async (profile: FamilyProfile) => {
+  const updateProfile: FamilyState["updateProfile"] = async (patch) => {
     if (!familyId) throw new Error("가족이 없습니다");
-    // 칸마다 따로 보낸다: 설정 화면을 열어 둔 사이 다른 가족이 적은 이유식 기록(baby)을 덮어쓰지 않게
-    const { baby: _baby, ...rest } = FamilyProfile.parse(profile);
-    await updateDoc(doc(getDb(), "families", familyId), Object.fromEntries(Object.entries(rest).map(([k, v]) => [`profile.${k}`, v])));
+    const next = FamilyProfile.parse({ ...family?.profile, ...patch });
+    const keys = (Object.keys(patch) as (keyof typeof patch)[]).filter((k) => k in next);
+    if (keys.length) await updateDoc(doc(getDb(), "families", familyId), Object.fromEntries(keys.map((k) => [`profile.${k}`, next[k]])));
   };
 
   const saveBaby: FamilyState["saveBaby"] = async (patch) => {

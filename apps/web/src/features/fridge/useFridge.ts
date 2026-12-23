@@ -138,5 +138,5 @@ export async function addFridgeItems(
 
 /** 냉장고 품목의 key 를 바꾼다 (레시피 재료와 직접 연결할 때) */
 export async function setFridgeItemKey(familyId: string, id: string, key: string) {
-  await updateDoc(doc(getDb(), "families", familyId, "fridge_items", id), { key });
+  await settle(updateDoc(doc(getDb(), "families", familyId, "fridge_items", id), { key }));
 }

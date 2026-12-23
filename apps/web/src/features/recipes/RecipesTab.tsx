@@ -22,6 +22,8 @@ import { IconButton } from "../../components/ui/IconButton";
 import { IconThumb } from "../../components/ui/FoodThumb";
 import { Card, rowLine } from "../../components/ui/Section";
 import { ExtendedFab } from "../../components/ui/Bars";
+import { useToast } from "../../components/ui/Toast";
+import { writeErrorMessage } from "../../lib/write";
 import { TabHeader } from "../family/FamilyScreen";
 import { ExpiringPill } from "../fridge/ExpiringPill";
 import { fixRecipeKeysInBackground } from "../../lib/normalize";
@@ -264,7 +266,14 @@ export function RecipesTab() {
             const id = editing.id;
             // 바뀐 칸만 보낸다: 그사이 다른 가족이 즐겨찾기·폴더·요리 기록을 바꿨어도 덮지 않게
             const patch = Object.fromEntries(Object.entries(d).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify((editing as Record<string, unknown>)[k])));
-            if (Object.keys(patch).length) await updateRecipe(familyId, id, patch);
+            try { if (Object.keys(patch).length) await updateRecipe(familyId, id, patch); }
+            catch (e) {
+              // 고치는 사이 다른 가족이 지웠다: 고친 내용을 잃지 않게 새 레시피로 남길 수 있다
+              if ((e as { code?: string })?.code !== "not-found" || !window.confirm("다른 가족이 이 레시피를 지웠어요. 고친 내용을 새 레시피로 저장할까요?")) throw e;
+              const fresh = await createRecipe(familyId, user.uid, d, editing.folderId ?? null);
+              setEditing(null); setOpenId(fresh);
+              return;
+            }
             setEditing(null);
             void fixRecipeKeysInBackground(familyId, id, d);
           }} />
@@ -278,12 +287,16 @@ export function RecipesTab() {
 }
 
 function FolderSheet({ familyId, folders, onClose, onDeleted }: { familyId: string; folders: { id: string; name: string }[]; onClose: () => void; onDeleted: (id: string) => void }) {
+  const toast = useToast();
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const add = async (e?: FormEvent) => {
     e?.preventDefault();
     if (!name.trim() || busy) return;
-    setBusy(true); try { await createFolder(familyId, name); setName(""); } finally { setBusy(false); }
+    setBusy(true);
+    try { await createFolder(familyId, name); setName(""); }
+    catch (err) { toast.show(writeErrorMessage(err), { kind: "error" }); }
+    finally { setBusy(false); }
   };
   return (
     <Sheet title="폴더 관리" onClose={onClose} flush>
@@ -297,7 +310,7 @@ function FolderSheet({ familyId, folders, onClose, onDeleted }: { familyId: stri
           <li key={f.id} className={`${rowLine} before:left-5 flex min-h-14 items-center gap-3 pl-5 pr-2`}>
             <span className="min-w-0 flex-1 truncate text-body text-ink">{f.name}</span>
             <button type="button" className="h-11 shrink-0 rounded-control px-3 text-callout font-semibold text-danger active:bg-danger-soft"
-              onClick={async () => { if (confirm(`"${f.name}" 폴더를 삭제할까요? (레시피는 남습니다)`)) { await deleteFolder(familyId, f.id); onDeleted(f.id); } }}>삭제</button>
+              onClick={async () => { if (confirm(`"${f.name}" 폴더를 삭제할까요? (레시피는 남습니다)`)) { try { await deleteFolder(familyId, f.id); onDeleted(f.id); } catch (err) { toast.show(writeErrorMessage(err), { kind: "error" }); } } }}>삭제</button>
           </li>
         ))}
       </ul>

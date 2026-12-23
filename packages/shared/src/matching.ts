@@ -21,12 +21,12 @@ export function convertQty(qty: number, from: Unit, to: Unit): number | null {
   return null;
 }
 
-/** 셈 단위: 0.5 단위로 다룬다 */
+/** 셈 단위: 1/4 단위로 다룬다 (양파 1/4개를 쓰면 0.25개가 빠지게) */
 export const COUNT_UNITS: ReadonlySet<Unit> = new Set<Unit>(["개", "쪽", "장", "봉", "팩", "캔", "줌", "모", "단", "대", "마리", "송이", "포기", "알", "병"]);
 
-/** 표시용 반올림: 셈 단위는 0.5, 나머지는 소수 첫째 자리 (큰 값은 정수) */
+/** 표시용 반올림: 셈 단위는 0.25, 나머지는 소수 첫째 자리 (큰 값은 정수) */
 export function roundQty(n: number, unit: Unit): number {
-  if (COUNT_UNITS.has(unit)) return Math.round(n * 2) / 2;
+  if (COUNT_UNITS.has(unit)) return Math.round(n * 4) / 4;
   if (Math.abs(n) >= 100) return Math.round(n);
   return Math.round(n * 10) / 10;
 }

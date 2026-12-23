@@ -103,7 +103,7 @@ export function FridgeItemForm({ initial, title, emoji, onSubmit, onDelete, onUs
       const emoji = keepEmoji ? initial!.emoji! : guess.category === cat ? guess.emoji : CATEGORY_EMOJI[cat];
       await onSubmit({
         name: n,
-        qty: qty.trim() === "" ? null : Number(qty),
+        qty: qty.trim() === "" || !Number.isFinite(Number(qty)) ? null : Math.max(0, Number(qty)),
         unit, location,
         expiresAt: expiresAt || null,
         // 날짜를 그대로 두면 추정 여부도 그대로, 사람이 고르면 추정이 아니다

@@ -7,12 +7,14 @@ export type Timer = { id: string; label: string; totalMs: number; endsAt: number
  * iOS·크롬은 터치 없이 만든 AudioContext 를 "잠든" 상태로 두어, 나중에 끝날 때 소리가 안 난다.
  */
 let shared: AudioContext | null = null;
+/** 아이폰은 전화·알람 뒤에 "interrupted" 로 멈춰 있기도 하다: 돌고 있지 않으면 언제나 깨운다 */
+const wakeAudio = (ctx: AudioContext) => { if (ctx.state !== "running") void ctx.resume().catch(() => {}); };
 export function unlockAudio() {
   try {
     const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!Ctx) return;
     shared ??= new Ctx();
-    if (shared.state === "suspended") void shared.resume();
+    wakeAudio(shared);
   } catch { /* 소리 실패는 무시 */ }
 }
 
@@ -22,7 +24,7 @@ function beep() {
     if (!shared) unlockAudio();
     const ctx = shared;
     if (!ctx) return;
-    if (ctx.state === "suspended") void ctx.resume();
+    wakeAudio(ctx);
     const now = ctx.currentTime;
     [0, 0.35, 0.7].forEach((t) => {
       const osc = ctx.createOscillator(), gain = ctx.createGain();

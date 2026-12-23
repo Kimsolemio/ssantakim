@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import {
-  collection, onSnapshot, addDoc, setDoc, updateDoc, deleteDoc, doc, query, orderBy, arrayUnion,
+  collection, onSnapshot, setDoc, updateDoc, deleteDoc, doc, query, orderBy, arrayUnion,
 } from "firebase/firestore";
 import { Recipe, RecipeDraft } from "@cook/shared";
 import { getDb } from "../../lib/firebase";
@@ -67,14 +67,15 @@ export async function addCookedLog(familyId: string, id: string, entry: Recipe["
 }
 
 export async function deleteRecipe(familyId: string, id: string) {
-  await deleteDoc(doc(getDb(), "families", familyId, "recipes", id));
+  await settle(deleteDoc(doc(getDb(), "families", familyId, "recipes", id)));
 }
 
 export async function createFolder(familyId: string, name: string): Promise<string> {
-  const ref = await addDoc(collection(getDb(), "families", familyId, "folders"), { name: name.trim(), createdAt: new Date().toISOString() } satisfies Folder);
+  const ref = doc(collection(getDb(), "families", familyId, "folders"));
+  await settle(setDoc(ref, { name: name.trim(), createdAt: new Date().toISOString() } satisfies Folder));
   return ref.id;
 }
 
 export async function deleteFolder(familyId: string, id: string) {
-  await deleteDoc(doc(getDb(), "families", familyId, "folders", id));
+  await settle(deleteDoc(doc(getDb(), "families", familyId, "folders", id)));
 }

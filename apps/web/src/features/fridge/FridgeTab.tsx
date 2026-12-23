@@ -8,7 +8,7 @@ import { FridgeVisual, expiryInfo, itemLook } from "./FridgeVisual";
 import { ReceiptImport, type ScanMode } from "./ReceiptImport";
 import { useNav } from "../../lib/nav";
 import { normalizeKeysInBackground } from "../../lib/normalize";
-import { useShopping, addShoppingItems } from "../shopping/useShopping";
+import { useShopping, addShoppingItems, restoreShoppingItem } from "../shopping/useShopping";
 import { josa } from "../recipes/FridgeCheck";
 import { writeErrorMessage } from "../../lib/write";
 import { sameFood } from "@cook/shared";
@@ -224,7 +224,11 @@ export function FridgeTab() {
               }, bought.map((b) => b.id));
               // 저장이 끝난 뒤에 닫는다 (실패하면 영수증 화면에 남아 결과를 지킨다)
               setImporting(null);
-              toast.show(`냉장고에 ${ids.length}개 넣었어요${bought.length ? ` · 장보기 ${bought.length}개 완료` : ""}`, { kind: "done" });
+              toast.show(`냉장고에 ${ids.length}개 넣었어요${bought.length ? ` · 장보기 ${bought.length}개 완료` : ""}`, {
+                kind: "done",
+                // 이름이 비슷할 뿐인 줄이 지워졌을 수 있다: 장보기만 되살린다
+                ...(bought.length ? { action: { label: "장보기 되살리기", onClick: () => { Promise.all(bought.map((b) => restoreShoppingItem(familyId, b))).catch(() => toast.show("되살리지 못했어요. 장보기를 확인해 주세요", { kind: "error" })); } } } : {}),
+              });
               void normalizeKeysInBackground(familyId, "fridge_items", ids.map((id, i) => ({ id, name: inputs[i].name, key: inputs[i].key })));
             } catch (e) {
               setRecent(new Set());

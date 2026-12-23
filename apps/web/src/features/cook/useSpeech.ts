@@ -2,6 +2,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 export const ttsSupported = typeof window !== "undefined" && "speechSynthesis" in window;
 
+const squash = (s: string) => s.replace(/[^\p{L}\p{N}]/gu, "");
+/** 지금 앱이 소리 내어 읽는 글 (마이크가 이 소리를 명령으로 듣지 않게) */
+let reading = "";
+
 /** 현재 단계 읽어주기 (기기 내장 TTS, ko-KR) */
 export function useSpeak() {
   const [enabled, setEnabled] = useState(false);
@@ -12,6 +16,11 @@ export function useSpeak() {
     u.lang = "ko-KR"; u.rate = 1;
     const ko = window.speechSynthesis.getVoices().find((v) => v.lang.startsWith("ko"));
     if (ko) u.voice = ko;
+    const own = squash(text);
+    // 다 읽은 뒤에도 인식 결과는 조금 늦게 온다
+    const over = () => { setTimeout(() => { if (reading === own) reading = ""; }, 1200); };
+    reading = own;
+    u.onend = over; u.onerror = over;
     window.speechSynthesis.speak(u);
   }, []);
   const stop = useCallback(() => { if (ttsSupported) window.speechSynthesis.cancel(); }, []);
@@ -33,6 +42,26 @@ export const voiceSupported = typeof window !== "undefined" && getRecognitionCto
 
 export type VoiceCommand = "next" | "prev" | "timer" | "repeat";
 
+/**
+ * 들은 말 → 명령. 짧게 명령만 말했을 때만 받는다: 부엌의 대화("다음 주에 보자")나 앱이 읽는 소리에 단계가 넘어가지 않게.
+ * spoken: 앱이 지금 읽고 있는 글 (그 안에 있는 말이면 앱 소리로 본다)
+ */
+export function voiceCommand(heard: string, spoken = ""): VoiceCommand | null {
+  const t = squash(heard);
+  if (!t || t.length > 9 || (spoken && spoken.includes(t))) return null;
+  const s = t.replace(/^(?:자|음|어|이제|그럼|셰프)/, "");
+  if (/^(?:다음(?!날|주|달|에|번에)|넥스트)/.test(s)) return "next";
+  if (/^(?:이전(?!에)|뒤로|앞단계)/.test(s)) return "prev";
+  if (/^(?:타이머|시작)/.test(s)) return "timer";
+  if (/^(?:다시(?!마|다)|반복|한번더)/.test(s)) return "repeat";
+  return null;
+}
+/** 다시 켜도 소용없는 오류 (계속 다시 켜면 마이크 표시가 깜빡이고 배터리만 쓴다) */
+const VOICE_FATAL: Record<string, string> = {
+  "not-allowed": "마이크 권한이 필요합니다", "service-not-allowed": "이 브라우저에서는 음성 명령을 쓸 수 없어요",
+  "audio-capture": "마이크를 찾지 못했어요", network: "음성 명령은 인터넷이 연결돼야 해요", "language-not-supported": "이 기기는 한국어 음성 명령을 지원하지 않아요",
+};
+
 /** "다음", "이전", "타이머", "다시" 음성 명령 (크롬/안드로이드. iOS 사파리는 미지원이라 버튼 숨김) */
 export function useVoiceCommands(onCommand: (c: VoiceCommand) => void) {
   const [listening, setListening] = useState(false);
@@ -49,15 +78,12 @@ export function useVoiceCommands(onCommand: (c: VoiceCommand) => void) {
     r.lang = "ko-KR"; r.continuous = true; r.interimResults = false;
     r.onresult = (e) => {
       for (let i = e.resultIndex; i < e.results.length; i++) {
-        const text = (e.results[i][0]?.transcript ?? "").replace(/\s/g, "");
-        if (/다음|넥스트/.test(text)) cb.current("next");
-        else if (/이전|뒤로/.test(text)) cb.current("prev");
-        else if (/타이머|시작/.test(text)) cb.current("timer");
-        else if (/다시|반복/.test(text)) cb.current("repeat");
+        const c = voiceCommand(e.results[i][0]?.transcript ?? "", reading);
+        if (c) cb.current(c);
       }
     };
-    r.onerror = (e) => { if (e.error === "not-allowed") { setError("마이크 권한이 필요합니다"); wantRef.current = false; setListening(false); } };
-    r.onend = () => { if (wantRef.current) { try { r.start(); } catch { /* 재시작 실패 */ } } else setListening(false); };
+    r.onerror = (e) => { const msg = e.error && VOICE_FATAL[e.error]; if (msg) { setError(msg); wantRef.current = false; setListening(false); } };
+    r.onend = () => { if (wantRef.current) { try { r.start(); } catch { wantRef.current = false; setListening(false); } } else setListening(false); };
     rec.current = r; wantRef.current = true; setError(null);
     try { r.start(); setListening(true); } catch { setListening(false); }
   }, []);

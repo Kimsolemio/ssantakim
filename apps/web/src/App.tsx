@@ -1,3 +1,4 @@
+import { useDay } from "./lib/day";
 import { firebaseConfigured } from "./lib/firebase";
 import { AuthProvider, useAuth } from "./lib/auth";
 import { FamilyProvider, useFamily } from "./lib/family";
@@ -30,6 +31,8 @@ function WriteFailureToast() {
 
 function Tabs() {
   const { tab, setTab, openImport, planStart, closePlan, baby, closeBaby } = useNav();
+  // 날짜가 바뀌면 모든 탭의 D-day 를 다시 그린다
+  useDay();
   // 공유로 들어온 링크가 있으면 가져오기 화면을 연다 (로그인을 거친 뒤에도)
   useEffect(() => {
     const shared = takePendingShare();

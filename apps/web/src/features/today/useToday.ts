@@ -1,3 +1,4 @@
+import { useDay } from "../../lib/day";
 import { useMemo, useState } from "react";
 import { DEFAULT_STAPLES, daysUntil, provisionalKey, rankRecipesByFridge, sameFood, scaleIngredients, type MenuSuggestion } from "@cook/shared";
 import { useAuth } from "../../lib/auth";
@@ -36,10 +37,11 @@ export function useToday() {
 
 
   // 추정 기한이 조금 지난 것(사흘 이내)은 실제로는 멀쩡할 수 있어 "오늘까지·확인 필요"로 남긴다
+  const day = useDay();
   const withDays = useMemo(() => fridge.map((f) => {
     const d = daysUntil(f.expiresAt);
     return { f, d: d != null && d < 0 && d >= -3 && f.expiresEstimated ? 0 : d, check: d != null && d < 0 && f.expiresEstimated === true };
-  }), [fridge]);
+  }), [fridge, day]); // eslint-disable-line react-hooks/exhaustive-deps
   const fresh = withDays.filter((x) => x.d == null || x.d >= 0);
   const expired = withDays.filter((x) => x.d != null && x.d < 0);
   const unknownDate = fresh.filter((x) => x.d == null).length;

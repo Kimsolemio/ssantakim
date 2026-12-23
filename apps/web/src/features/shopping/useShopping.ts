@@ -18,7 +18,8 @@ export function useShopping(familyId: string | null) {
     setLoading(true);
     return onSnapshot(query(col(familyId), orderBy("addedAt", "asc")), (snap) => {
       const list: ShoppingDoc[] = [];
-      snap.forEach((d) => { const p = ShoppingItem.safeParse(d.data()); if (p.success) list.push({ id: d.id, ...p.data }); });
+      // 예전에 음수로 저장된 줄이 목록에서 사라져 보이지 않게
+      snap.forEach((d) => { const raw = d.data(); const p = ShoppingItem.safeParse(typeof raw.qty === "number" && !(raw.qty >= 0) ? { ...raw, qty: null } : raw); if (p.success) list.push({ id: d.id, ...p.data }); });
       setItems(list); setLoading(false); setError(null);
     }, (e) => { setError(e.message); setLoading(false); });
   }, [familyId]);

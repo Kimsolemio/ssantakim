@@ -72,7 +72,8 @@ export function CookMode({ recipe, recipeKey, servings, fridgeNames, onClose, on
 
   // 시트(AI 셰프 등)는 body로 띄워도 React 이벤트는 여기까지 올라온다. 쿡 화면에서 민 것만 단계 이동으로 본다
   const own = (e: React.TouchEvent) => e.currentTarget.contains(e.target as Node);
-  const onTouchStart = (e: React.TouchEvent) => { if (!own(e)) { touch.current = null; return; } touch.current = { x: e.touches[0].clientX, y: e.touches[0].clientY }; };
+  // 옆으로 미는 타이머 줄에서 시작한 손짓은 그 줄을 미는 것이다
+  const onTouchStart = (e: React.TouchEvent) => { if (!own(e) || (e.target as Element).closest?.("[data-testid=timer-bar]")) { touch.current = null; return; } touch.current = { x: e.touches[0].clientX, y: e.touches[0].clientY }; };
   const onTouchEnd = (e: React.TouchEvent) => {
     if (!touch.current) return;
     const dx = e.changedTouches[0].clientX - touch.current.x, dy = e.changedTouches[0].clientY - touch.current.y;

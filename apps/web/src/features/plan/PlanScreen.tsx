@@ -1,3 +1,4 @@
+import { useDay } from "../../lib/day";
 import { useMemo, useState } from "react";
 import { CalendarDays, Check, ChevronLeft, ChevronRight, Plus, X } from "lucide-react";
 import {
@@ -70,7 +71,7 @@ export function PlanScreen({ initialStart, onClose }: { initialStart?: string; o
   const { user } = useAuth();
   const { openRecipe } = useNav();
   const toast = useToast();
-  const today = localDate();
+  const today = useDay();
   const thisWeek = weekStart(today);
   const [start, setStart] = useState(() => initialStart ?? defaultPlanWeek(today));
   const [showPast, setShowPast] = useState(false);
@@ -307,7 +308,7 @@ export function AddToPlanSheet({ recipe, recipeId, servings: initialServings, on
   const { familyId } = useFamily();
   const { user } = useAuth();
   const toast = useToast();
-  const today = localDate();
+  const today = useDay();
   // 오늘부터 8일 (일요일에도 다음 주 일요일까지 고를 수 있게)
   const days = Array.from({ length: 8 }, (_, i) => addDays(today, i));
   const [date, setDate] = useState(today);
@@ -353,7 +354,7 @@ export function AddToPlanSheet({ recipe, recipeId, servings: initialServings, on
 export function PlanSection({ where = "any" }: { where?: "top" | "bottom" | "any" }) {
   const { familyId } = useFamily();
   const { openRecipe, openPlan } = useNav();
-  const today = localDate();
+  const today = useDay();
   const { entries } = usePlan(familyId, today, 14);
   const { recipes } = useRecipes(familyId);
   const todays = entries.filter((e) => e.date === today);

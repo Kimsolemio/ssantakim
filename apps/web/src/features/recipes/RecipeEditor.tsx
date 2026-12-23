@@ -13,6 +13,7 @@ import { SwitchRow } from "../../components/ui/Toggle";
 import { Band, SectionHeader, rowLine } from "../../components/ui/Section";
 import { SourceList } from "../../components/ui/Ai";
 import { remapStepKeys } from "../../lib/normalize";
+import { writeErrorMessage } from "../../lib/write";
 import { josa } from "./FridgeCheck";
 
 type Props = {
@@ -147,7 +148,7 @@ export function RecipeEditor({ title, initial, note, onSave, onClose, fresh, onC
     }
     setBusy(true);
     try { await onSave(parsed.data); }
-    catch (e) { setErr(e instanceof Error ? e.message : "저장 실패"); }
+    catch (e) { setErr(writeErrorMessage(e)); }
     finally { setBusy(false); }
   };
 

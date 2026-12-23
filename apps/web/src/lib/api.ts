@@ -34,6 +34,12 @@ function withoutBaby(body: unknown): unknown {
   return { ...(body as object), profile: rest };
 }
 
+/** 답이 오다가 끊기면(본문 없음) 빈 답을 성공으로 넘기지 않는다 */
+function whole<T>(data: unknown, signal?: AbortSignal): T {
+  if (data != null) return data as T;
+  throw new ApiError(signal?.aborted ? "취소되었습니다" : "답을 끝까지 받지 못했어요. 한 번 더 해 주세요", 0);
+}
+
 /** Worker 호출. Firebase ID 토큰을 Authorization 헤더로 보낸다. */
 export async function callWorker<T>(path: string, raw: unknown, signal?: AbortSignal): Promise<T> {
   const body = withoutBaby(raw);
@@ -45,7 +51,7 @@ export async function callWorker<T>(path: string, raw: unknown, signal?: AbortSi
     const d = data as { error?: string; code?: string } | null;
     throw new ApiError(friendly(res.status, d?.error), res.status, d?.code);
   }
-  return data as T;
+  return whole<T>(data, signal);
 }
 
 /** 파일을 돌려받는 Worker 호출 (예: 인스타 릴스 영상). 실패하면 서버가 보낸 오류로 */
@@ -107,7 +113,7 @@ export async function uploadWorker<T>(path: string, file: Blob, query: Record<st
     const d = data as { error?: string; code?: string } | null;
     throw new ApiError(friendly(res.status, d?.error), res.status, d?.code);
   }
-  return data as T;
+  return whole<T>(data, signal);
 }
 
 /** contentType 을 주면 body 를 그대로(파일) 보내고, 아니면 JSON 으로 보낸다 */
