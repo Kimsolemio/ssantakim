@@ -223,23 +223,32 @@ export async function recallInstagramVideo(kv: Kv, code: string, now = Date.now(
 
 /** 영상 한 편 상한 (릴스 90초 고화질도 대개 20MB 아래) */
 export const MAX_VIDEO = 40_000_000;
+/** 받는 중에 이만큼 한 조각도 오가지 않으면 끊는다 */
+const STALL_MS = 30_000;
 /** 영상 파일 받기: 인스타 CDN에서 확인한 주소만, 상한을 넘으면 끊는다. 실패하면 null */
 export async function fetchInstagramVideo(src: string, f: typeof fetch, max = MAX_VIDEO): Promise<{ body: ReadableStream<Uint8Array>; type: string; length: number | null } | null> {
   if (!safeMedia(src)) return null;
+  // 전체 시간이 아니라 "멈춘 시간"으로 끊는다: 느린 휴대폰이 천천히 받는 중에 20초가 지났다고 잘리지 않게
+  const ac = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const wait = (ms: number) => { clearTimeout(timer); timer = setTimeout(() => ac.abort(), ms); };
+  wait(20_000);
   try {
-    const r = await f(src, { headers: { "User-Agent": UA }, redirect: "manual", signal: AbortSignal.timeout(20_000) });
+    const r = await f(src, { headers: { "User-Agent": UA }, redirect: "manual", signal: ac.signal });
     const type = (r.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
     const len = r.headers.get("content-length") ? Number(r.headers.get("content-length")) : null;
-    if (!r.ok || !r.body || !type.startsWith("video/") || (len != null && len > max)) { void r.body?.cancel(); return null; }
+    if (!r.ok || !r.body || !type.startsWith("video/") || (len != null && len > max)) { clearTimeout(timer); void r.body?.cancel(); return null; }
+    wait(STALL_MS);
     // 길이를 안 알려 주는 응답도 상한에서 끊는다
     let seen = 0;
     const cap = new TransformStream<Uint8Array, Uint8Array>({
       transform(chunk, ctl) {
         seen += chunk.byteLength;
-        if (seen > max) ctl.error(new Error("영상이 너무 커요"));
-        else ctl.enqueue(chunk);
+        if (seen > max) { clearTimeout(timer); ctl.error(new Error("영상이 너무 커요")); }
+        else { wait(STALL_MS); ctl.enqueue(chunk); }
       },
+      flush() { clearTimeout(timer); },
     });
     return { body: r.body.pipeThrough(cap), type, length: len };
-  } catch { return null; }
+  } catch { clearTimeout(timer); return null; }
 }

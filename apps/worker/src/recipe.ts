@@ -1,5 +1,5 @@
 import { RecipeDraft, recipeDraftJsonSchema, type BabyContext, type FamilyProfile } from "@cook/shared";
-import { billedError, type AiProvider, type ProviderName } from "./ai";
+import { billedError, GenerationError, type AiProvider, type JsonResult, type ProviderName } from "./ai";
 import { withBabyCheck } from "./baby";
 import { RECIPE_SYSTEM_PROMPT, babyRules, RECIPE_RESEARCH_PROMPT, buildRecipeResearchMessage, buildRecipeUserMessage } from "./prompts";
 
@@ -54,12 +54,17 @@ async function generateOnce(ai: AiProvider, input: RecipeInput): Promise<RecipeR
     notes = r.text; refs = r.sources; researchUsage = r.usage;
   }
   const text = buildRecipeUserMessage(input) + (notes ? `\n\n웹에서 찾은 인기 레시피 메모 (참고해서 가장 맛있게 정리):\n${notes.slice(0, 6000)}` : "");
-  const out = await ai.generateJson({
+  let out: JsonResult;
+  try { out = await ai.generateJson({
     system: input.baby ? `${RECIPE_SYSTEM_PROMPT}\n${babyRules(input.baby)}` : RECIPE_SYSTEM_PROMPT,
     parts: [{ type: "text", text }],
     schema: RECIPE_SCHEMA,
     effort: "medium",
-  });
+  }); } catch (e) {
+    // 웹 검색까지 마친 뒤의 실패는 이미 요금이 나갔다 (사용량을 돌려주지 않는다)
+    if (researchUsage.output > 0 && e instanceof GenerationError) e.billed = true;
+    throw e;
+  }
   // 만든 레시피의 출처는 언제나 "AI 생성"이다 (AI가 다른 값을 적어도 검증에서 떨어지지 않게). 참고한 웹 문서는 refs 로
   const recipe = parseAiJson(out.text, RecipeDraft, (raw) => (raw && typeof raw === "object" ? { ...(raw as object), source: { type: "generated" } } : raw));
   if (refs.length) recipe.source = { type: "generated", refs };

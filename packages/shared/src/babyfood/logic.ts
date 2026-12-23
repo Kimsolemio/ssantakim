@@ -5,6 +5,7 @@
 import { provisionalKey } from "../keys";
 import { foodBaseName } from "../matching";
 import type { Ingredient, RecipeDraft } from "../schemas";
+import { allergensInName, findAllergenWords } from "./allergens";
 import { ALLERGENS, BABY_FOODS, type AllergenId, type BabyFood } from "./foods";
 import { BABY_STAGES, type Amount, type Stage } from "./guide";
 import type { BabyContext, BabyProfile } from "./profile";
@@ -55,30 +56,74 @@ const BY_ID = new Map(BABY_FOODS.map((f) => [f.id, f]));
 export const babyFoodById = (id: string): BabyFood | undefined => BY_ID.get(id);
 const NAMES = [...BY_NAME.keys()].filter((n) => n.length >= 2).sort((a, b) => b.length - a.length);
 
-/** 이름 앞에 붙어도 되는 말 / 뒤에 붙어도 같은 재료인 말 */
-const TAIL = /^(살|잎|채|즙|퓌레|퓨레|큐브|가루|국물|육수|다짐|다진것|조각|토막|슬라이스)$/;
+/**
+ * 앞에 붙어도 같은 재료인 말 (산지·상표·손질). 여기 없는 말이 앞에 붙으면 다른 식품일 수 있어 모르는 재료로 둔다:
+ * "아몬드버터"는 버터가 아니고 "메밀가루"는 밀가루가 아니다
+ */
+const HEAD = new RegExp(`^(?:${[
+  "국내산", "국산콩", "우리콩", "국산", "수입산", "수입", "호주산", "미국산", "뉴질랜드산", "노르웨이산", "노르웨이", "칠레산", "제주산", "제주", "완도산", "완도", "강원도", "강원", "해남", "의성", "이천", "여주", "철원", "신안", "통영",
+  "풀무원", "서울", "매일", "남양", "연세", "파스퇴르", "덴마크", "상하목장", "상하", "청정원", "해찬들", "샘표", "종가집", "종가", "곰곰", "노브랜드", "피코크", "초록마을", "한살림", "자연드림", "동원", "사조", "cj", "비비고", "하림", "마니커", "올가",
+  "유기농", "무농약", "친환경", "무항생제", "동물복지", "자연산", "신선한", "신선", "햇", "어린", "미니", "꼬마", "왕", "무염", "저염", "무가당", "무첨가",
+  "냉동", "냉장", "해동한", "해동", "손질한", "손질", "깐", "세척", "잘게다진", "곱게다진", "다진", "곱게간", "갈은", "간", "채썬", "잘게썬", "썬", "자른", "저민", "편", "삶은", "찐", "데친", "구운", "볶은", "으깬", "잘익힌", "푹익힌", "익힌", "완숙", "불린", "씻은", "껍질벗긴", "씨뺀", "순살", "이유식용", "아기용", "통",
+].join("|")})+$`, "u");
+/** 고기 앞에 붙는 종류 이름: 표의 재료와 종류가 같을 때만 (돼지 등심은 소 등심이 아니다) */
+const MEAT: [RegExp, (id: string) => boolean][] = [
+  [/(?:소고기|쇠고기|한우|소)$/, (id) => id.startsWith("beef")], [/(?:돼지고기|돼지|한돈)$/, (id) => id.startsWith("pork")], [/(?:닭고기|닭)$/, (id) => id.startsWith("chicken")],
+];
+/** 앞말 머리만 떼고 봐도 같은 재료인가 */
+function sameWithHead(head: string, f: BabyFood): boolean {
+  if (!head || HEAD.test(head)) return true;
+  // "생표고", "생미역": 채소·과일·해조류는 생것이어도 같은 재료. 고기·생선·알은 RAW 에서 따로 본다
+  if (head === "생" && (["채소류", "과일류", "해조류"].includes(f.group) || RAW_COOK.test(head + squash(f.name.replace(/^냉동\s*/, ""))))) return true;
+  for (const [re, ok] of MEAT) if (re.test(head)) { const rest = head.replace(re, ""); return ok(f.id) && (!rest || HEAD.test(rest)); }
+  return false;
+}
+/** 뒤에 붙어도 같은 재료인 말 */
+const TAIL = /^(살|잎|채|즙|퓌레|퓨레|큐브|가루|분말|국물|육수|다짐|다진것|간것|조각|토막|슬라이스)$/;
 /** 가공식품: 자료의 재료 이름이 들어 있어도 그 재료로 보지 않는다 */
-const PROCESSED = /(주스|쥬스|즙음료|칩|스낵|과자|쿠키|크래커|사탕|캔디|시럽|조청|물엿|올리고당|아이스크림|빙과|콜라|사이다|탄산|에이드|음료|커피|라떼|맥주|소주|와인|막걸리|라면|돈까스|돈가스|튀김|만두|도넛|액젓|젓갈|장아찌|피클|드레싱|양념장|조미료|다시다|스톡|떡|핫도그|피자|통조림|샐러드|초코우유|딸기우유|바나나우유|커피우유|가공유|볶음밥|김밥|도시락|훈제|햄$)/;
-/** 꿀이 든 것. "꿀고구마"처럼 품종 이름인 것은 빼고 */
-const HONEY = /꿀(?!고구마|사과|참외|배$|수박|호박|밤|귤|복숭아|자두)|허니/;
+const PROCESSED = /(주스|쥬스|즙음료|칩|스낵|과자|쿠키|크래커|사탕|캔디|시럽|조청|물엿|올리고당|아이스크림|빙과|콜라|사이다|탄산|에이드|음료|커피|라떼|녹차|홍차|맥주|소주|와인|막걸리|맛술|미림|청주|정종|라면|돈까스|돈가스|튀김|만두|도넛|액젓|젓갈|젓$|명란|장아찌|피클|드레싱|양념장|조미료|다시다|스톡|떡|핫도그|피자|통조림|샐러드|초코우유|딸기우유|바나나우유|커피우유|가공유|볶음밥|김밥|도시락|훈제|팝콘|마시멜로|양갱|약과|유과|강정|한과|호떡|육포|쥐포|진미채|식혜|수정과|햄$)/;
+/** 꿀이 든 것. "꿀고구마"처럼 붙여 쓴 품종 이름은 빼고 */
+const HONEY = /꿀(?!고구마|사과|참외|배(?![가-힣])|수박|호박|밤|귤|복숭아|자두|꺽|팁|맛|잠)|허니|로열젤리|로얄젤리|프로폴리스/;
+/** "꿀 고구마"처럼 띄어 쓰면 품종 이름인지 꿀을 넣은 것인지 알 수 없다 */
+const HONEY_VARIETY = /^꿀\s+(?:고구마|사과|참외|배|수박|호박|밤|귤|복숭아|자두)(?:\s|\d|\(|$)/;
+/** 날것으로 먹는 것: 개월 수와 상관없이 막는다 */
+const RAW_DISH = /육회|물회|회덮밥|초밥|사시미|스시|타르타르|카르파초|반숙|수란|날달걀|날계란|생달걀|생계란|날노른자|생노른자|생굴|석화|훈제연어|간장게장|양념게장|새우장(?!조림|아찌)|연어장(?!조림|아찌)|비살균/;
+/** "생달걀을 풀어 끓여요"처럼 바로 익히는 말이 이어지면 날것이 아니다 */
+const RAW_EGG = /^[날생](?:달걀|계란|노른자)$/;
+const COOKED = /^[^.!?\n]{0,40}(?:익[히혀힌]|끓[이여인]|삶|쪄|찌|찐|부치|부쳐|굽|구워|볶)/u;
+const RAW_FISH = /(?:연어|참치|광어|우럭|도미|방어|모둠|모듬|생선|송어|숭어|농어)회$/;
+/** 익히지 않은 채로 파는 생물 (익히면 된다) */
+const RAW_COOK = /생(?:연어|참치|고등어|새우|오징어|낙지|문어|주꾸미|쭈꾸미|전복|가리비|홍합|조개|바지락|관자)/;
 
-/** 앞에 다른 말이 붙으면 다른 식품이 되는 것 (체다치즈, 크림치즈) */
-const EXACT_ONLY = new Set(["baby_cheese", "bread", "jelly"]);
+/** 뒤에 붙은 양("소금 약간", "두부 1/2모")을 뗀다 */
+const AMOUNT = /\s*(?:(?:약간|조금|적당량|적당히|소량|(?:한|두|반)\s*(?:꼬집|줌|큰술|작은술|숟가락|스푼|컵|개|모|알|쪽|장))|[\d.,/⁄~-]+\s*(?:kg|g|ml|l|cc|cm|개|알|구|큰술|작은술|스푼|숟가락|컵|모|봉지|봉|팩|단|대|쪽|장|줌|꼬집|마리|조각|포기|송이|통|병|캔|입)(?:입|들이)?)\s*$/iu;
+function withoutAmount(name: string): string {
+  let n = name.normalize("NFKC").replace(/\(.*?\)/g, " ").trim();
+  for (let i = 0; i < 3; i++) { const m = n.replace(AMOUNT, ""); if (m === n || !m.trim()) break; n = m.trim(); }
+  return n;
+}
+const isHoney = (raw: string) => HONEY.test(raw.normalize("NFKC").toLowerCase());
+
+/** 앞뒤에 붙은 말이 아기 음식에서 흔히 쓰는 손질 말뿐일 때만 뒤에서 자른다 (체다치즈 → 치즈 아님, 치즈가루 → 치즈 아님) */
+const NO_TAIL = new Set(["baby_cheese", "bread", "jelly"]);
 
 /** 재료 이름을 표에서 찾는다. 확실하지 않으면 null (모르는 재료) */
 export function findBabyFood(name: string): BabyFood | null {
-  const n = squash(name);
+  const core = withoutAmount(name);
+  const n = squash(core);
+  if (HONEY_VARIETY.test(name.trim())) return null;
+  if (isHoney(name)) return BY_ID.get("honey")!;
   if (!n) return null;
-  if (HONEY.test(n)) return BY_ID.get("honey")!;
-  const exact = BY_NAME.get(n) ?? BY_NAME.get(squash(foodBaseName(name)));
+  const exact = BY_NAME.get(n) ?? BY_NAME.get(squash(foodBaseName(core)));
   if (exact) return exact;
   if (PROCESSED.test(n)) return null;
   for (const a of NAMES) {
     if (n.length <= a.length) continue;
+    const f = BY_NAME.get(a)!;
     // "국산한우안심" 처럼 끝이 재료 이름이거나, "대구살"처럼 뒤에 손질 말만 붙은 것
-    if (n.endsWith(a)) { const f = BY_NAME.get(a)!; return EXACT_ONLY.has(f.id) ? null : f; }
+    if (n.endsWith(a)) { if (sameWithHead(n.slice(0, -a.length), f)) return f; continue; }
     const i = n.indexOf(a);
-    if (i >= 0 && TAIL.test(n.slice(i + a.length))) return BY_NAME.get(a)!;
+    if (i >= 0 && !NO_TAIL.has(f.id) && TAIL.test(n.slice(i + a.length)) && sameWithHead(n.slice(0, i), f)) return f;
   }
   return null;
 }
@@ -94,25 +139,133 @@ export type BabyVerdict = {
   /** 한 문장 이유 */
   reason: string;
 };
+type Ctx = Pick<BabyContext, "months" | "allergies" | "ok" | "bad">;
 
-export function checkBabyFood(name: string, ctx: Pick<BabyContext, "months" | "allergies" | "ok" | "bad">): BabyVerdict {
+/**
+ * 이름 하나를 판정한다. 막는 이유(이상 반응 → 알레르기 → 날것 → 월령)를 먼저 보고, 확실할 때만 괜찮다고 한다.
+ * 괄호 안의 말("퓌레(꿀 첨가)", "육수(소금 간)")도 함께 본다
+ */
+export function checkBabyFood(name: string, ctx: Ctx): BabyVerdict {
+  const main = checkName(name, ctx);
+  if (main.status === "stop" || main.status === "later") return main;
+  const inside = [...name.normalize("NFKC").matchAll(/\((.*?)\)/g)].map((m) => m[1]).join(", ");
+  const hit = inside ? scanBabyText(inside, ctx, { known: [name.replace(/\(.*?\)/g, "")] })[0] : undefined;
+  return hit ? { ...hit.verdict, reason: `${hit.word}: ${hit.verdict.reason}` } : main;
+}
+
+function checkName(name: string, ctx: Ctx): BabyVerdict {
   const food = findBabyFood(name);
-  if (!food) {
-    const processed = PROCESSED.test(squash(name));
-    return processed && ctx.months < 36
-      ? { status: "stop", food: null, label: "안 돼요", reason: "간이나 당이 든 가공식품이라 이유식에 쓰지 않아요" }
-      : { status: "unknown", food: null, label: "확인 필요", reason: "이유식 자료에 없는 재료예요. 먹이기 전에 확인해 주세요" };
+  const flat = squash(withoutAmount(name));
+  if (food && ctx.bad.includes(food.id)) return { status: "stop", food, label: "반응 있었음", reason: "먹고 이상 반응이 있었던 재료예요. 의사와 상의하기 전에는 먹이지 않아요" };
+  const allergic = [...new Set([...(food?.allergens ?? []), ...allergensInName(name)])].filter((a) => ctx.allergies.includes(a));
+  if (allergic.length) {
+    return { status: "stop", food, label: "알레르기", reason: `${allergic.map((a) => ALLERGENS[a]).join(", ")} 알레르기로 적어 두었는데 이 재료에 들어 있거나 들어 있을 수 있어요. 의사와 상의하기 전에는 먹이지 않아요` };
   }
-  if (ctx.bad.includes(food.id)) return { status: "stop", food, label: "반응 있었음", reason: "먹고 이상 반응이 있었던 재료예요. 의사와 상의하기 전에는 먹이지 않아요" };
-  if (food.allergen && ctx.allergies.includes(food.allergen)) return { status: "stop", food, label: "알레르기", reason: `${ALLERGENS[food.allergen]} 알레르기로 적어 둔 재료예요. 의사와 상의하기 전에는 먹이지 않아요` };
+  if (RAW_DISH.test(flat) || RAW_FISH.test(flat)) return { status: "stop", food, label: "날것은 안 돼요", reason: "날것이나 덜 익힌 것은 식중독 위험이 있어요. 속까지 완전히 익힌 것만 먹여요" };
+  if (!food) {
+    if (PROCESSED.test(flat) && ctx.months < 36) return { status: "stop", food: null, label: "안 돼요", reason: "간이나 당이 든 가공식품이라 이유식에 쓰지 않아요" };
+    if (HONEY_VARIETY.test(name.trim())) return { status: "unknown", food: null, label: "확인 필요", reason: "꿀이 든 것인지 품종 이름인지 확인해 주세요. 꿀은 돌 전에 절대 안 돼요" };
+    return { status: "unknown", food: null, label: "확인 필요", reason: "이유식 자료에 없는 재료예요. 먹이기 전에 확인해 주세요" };
+  }
   if (ctx.months < food.from) {
     return food.id === "honey"
       ? { status: "stop", food, label: "돌 전 금지", reason: "영아 보툴리누스증 위험이 있어 돌 전에는 절대 먹이지 않아요" }
       : { status: "later", food, label: `${food.from}개월부터`, reason: `${food.from}개월부터 먹일 수 있어요` };
   }
+  if (RAW_COOK.test(flat)) return { status: "limit", food, label: "꼭 익혀서", reason: "날것으로는 먹이지 않아요. 속까지 완전히 익혀서 줘요" };
   if (food.limit) return { status: "limit", food, label: "되도록 피해요", reason: food.note ?? "먹일 수 있는 시기여도 되도록 먹이지 않아요" };
-  if (!ctx.ok.includes(food.id) && food.id !== "water" && food.id !== "formula") return { status: "new", food, label: "처음", reason: "처음 먹이는 재료예요. 한 번에 한 가지만, 며칠 지켜봐요" };
+  if (!ctx.ok.includes(food.id) && !["water", "formula", "breast_milk"].includes(food.id)) return { status: "new", food, label: "처음", reason: "처음 먹이는 재료예요. 한 번에 한 가지만, 며칠 지켜봐요" };
   return { status: "ok", food, label: "괜찮아요", reason: food.note ?? "먹여도 돼요" };
+}
+
+// ───────── 글(제목·만드는 법·팁·답)에 나온 재료
+
+export type BabyHit = { word: string; verdict: BabyVerdict };
+
+/** 다른 뜻으로 더 자주 쓰이는 이름 ("한 가지씩", "미소 지어요", "넣지 마요"). 문장에서는 재료로 보지 않는다 */
+const AMBIGUOUS = new Set(["가지", "미소", "대하", "조기", "비타민", "소라", "사태", "은행", "마요", "당면", "양지", "생태", "잡곡"]);
+/** 재료 바로 뒤에 오면 "넣지 않는다"는 뜻인 말. 사이에 다른 말("꿀을 넣고 소금은 넣지 않아요")이 끼면 아니다 */
+const NEG = /^(?:기)?(?:은|는|을|를|이|가|도|만|류는|류를|류)?\s*(?:(?:절대로?|아직|따로|전혀|모두|다|되도록|아예|돌\s*전(?:에는|에|까지는|까지)?|\d+개월\s*(?:전)?(?:에는|에|까지는|까지)?|아기(?:에게|한테)(?:는)?)\s*)*(?:넣지|쓰지|주지|먹이지|먹지|사용하지|더하지|곁들이지|빼|뺐|뺀|빠[진져졌지]|없(?!으면|다면|을\s*때)|말고|제외|금지|생략|피해|피하|안\s+(?:넣|쓰|써|돼|되|주|줘|먹)|안\s?[돼되]|(?:넣으면|먹으면|주면|먹이면|쓰면)\s*안|아니(?!면))/u;
+/** "꿀 대신"은 빼는 것이지만 "꿀을 대신 넣어요"는 넣는 것이다 */
+const INSTEAD = /^\s*(?:대신|없이)/u;
+/** 굳기·크기를 빗댄 말 ("두부 정도로", "요구르트처럼") */
+const LIKE = /^\s*(?:처럼|같은|같이|정도|만큼|만\s*한|농도|굳기|질감|크기|알레르기|알러지)/u;
+/** "소금은 돌 이후에", "우유는 13개월부터": 나중 이야기. 말한 때가 표보다 이르면("꿀은 6개월부터") 그대로 잡는다 */
+const LATER = /^(?:은|는|을|를|이|가|도)?\s*(?:생후\s*|적어도\s*|최소\s*)?(?:(두\s*돌|돌)|(\d{1,2})\s*개월)\s*(?:이|은|을)?\s*(?:지나|지난|이후|후에|후부터|부터|넘|뒤)/u;
+const saidLater = (rest: string, from: number): boolean => {
+  const m = LATER.exec(rest);
+  return !!m && (m[1] ? (m[1] === "돌" ? 13 : 24) : Number(m[2])) >= from;
+};
+/** 씻는 데 쓰는 소금·식초 */
+const WASH = /^\s*(?:물)?(?:로|으로|에)?\s*(?:문질러|문지르|비벼|씻|헹|담가|담갔|해감)/u;
+const JOIN = /^(?:이나|나|과|와|하고|이랑|랑)?\s*(?:[,·/、]|및|또는|그리고)?\s*/u;
+const GENERIC = /^(?:양념|조미료|가공식품|향신료|후추|액젓|다른\s*간|간|시럽|물엿|올리고당|단맛)/u;
+
+const TEXT_NAMES = [...new Set(BABY_FOODS.flatMap((f) => [f.name, ...f.aliases]).flatMap((n) => { const p = n.replace(/\(.*?\)/g, "").trim().toLowerCase(); return [p, p.replace(/\s+/g, "")]; }))]
+  .filter((n) => n.length >= 2 && !/[·]/.test(n)).sort((a, b) => b.length - a.length);
+const nameAt = (t: string, i: number): string | null => TEXT_NAMES.find((n) => t.startsWith(n, i)) ?? null;
+
+/** 이 자리 뒤의 말이 "넣지 않는다"는 뜻인가. "소금, 간장, 설탕은 넣지 않아요"처럼 이어지면 마지막 말까지 따라간다 */
+function negated(t: string, end: number, depth = 0): boolean {
+  const rest = t.slice(end, end + 60);
+  if (INSTEAD.test(rest) || NEG.test(rest)) return true;
+  if (depth > 6) return false;
+  const j = JOIN.exec(rest)?.[0].length ?? 0;
+  if (j === 0) return false;
+  const next = nameAt(t, end + j) ?? GENERIC.exec(t.slice(end + j))?.[0] ?? HONEY.exec(t.slice(end + j, end + j + 1))?.[0];
+  return next ? negated(t, end + j + next.length, depth + 1) : false;
+}
+
+/**
+ * 글에 아기에게 안 되는 재료가 "넣는 것"으로 나오는지 본다. AI가 재료 목록에는 안 적고 만드는 법에만 적는 일을 막는다.
+ * known: 이미 재료 목록에서 따로 판정한 이름들 (그 말은 다시 보지 않는다. 알레르기·꿀·날것은 그래도 본다)
+ * title: 제목이면 헷갈리는 이름("가지죽")도 재료로 본다
+ */
+export function scanBabyText(text: string, ctx: Ctx, o: { known?: string[]; title?: boolean } = {}): BabyHit[] {
+  const t = text.normalize("NFKC").toLowerCase();
+  const known = (o.known ?? []).map((n) => squash(withoutAmount(n)));
+  const chicken = known.some((k) => findBabyFood(k)?.id === "chicken_breast");
+  const hits = new Map<string, BabyHit>();
+  const add = (word: string, verdict: BabyVerdict) => {
+    const k = verdict.food?.id ?? verdict.label + word;
+    // 같은 이유로 이미 잡은 말의 일부("밀"과 "밀가루")는 한 번만
+    if (hits.has(k) || [...hits.values()].some((h) => h.verdict.label === verdict.label && (h.word.includes(word) || word.includes(h.word)))) return;
+    hits.set(k, { word: word.trim(), verdict });
+  };
+  const skip = (end: number, from = Infinity) => LIKE.test(t.slice(end, end + 12)) || negated(t, end) || saidLater(t.slice(end, end + 24), from);
+
+  // 꿀: 가장 위험해서 이름표와 따로 본다
+  for (const m of t.matchAll(new RegExp(HONEY.source, "g"))) {
+    const v = checkName("꿀", ctx);
+    if (v.status !== "ok" && v.status !== "new" && !skip(m.index + m[0].length, 12)) add("꿀", v);
+  }
+  // 적어 둔 알레르기
+  for (const id of ctx.allergies) {
+    if (!Object.hasOwn(ALLERGENS, id)) continue;
+    for (const m of findAllergenWords(t, id as AllergenId)) {
+      if (!skip(m.at + m.word.length)) add(m.word, { status: "stop", food: null, label: "알레르기", reason: `${ALLERGENS[id as AllergenId]} 알레르기로 적어 두었어요. 의사와 상의하기 전에는 먹이지 않아요` });
+    }
+  }
+  for (const m of t.matchAll(new RegExp(RAW_DISH.source, "g"))) {
+    const end = m.index + m[0].length;
+    if (!skip(end) && !(RAW_EGG.test(m[0]) && COOKED.test(t.slice(end)))) add(m[0], checkName("육회", { ...ctx, allergies: [] }));
+  }
+  // 표에 있는 이름: 가장 긴 이름부터 맞춰 "애호박"의 "호박", "깨소금"의 "소금"을 따로 세지 않는다
+  for (let i = 0; i < t.length;) {
+    const n = nameAt(t, i);
+    if (!n) { i++; continue; }
+    const end = i + n.length;
+    i = end;
+    // "영양잡곡죽"의 잡곡은 쌀·보리·콩처럼 재료 목록에 풀어 적혀 있다
+    if (AMBIGUOUS.has(n) && (!o.title || n === "잡곡")) continue;
+    const flat = squash(n);
+    if (known.some((k) => k.includes(flat)) || (chicken && (flat === "닭고기" || flat === "닭"))) continue;
+    const v = checkName(n, ctx);
+    if (v.status !== "stop" && v.status !== "later" && v.status !== "limit") continue;
+    if ((v.food?.id === "salt" || v.food?.id === "vinegar") && WASH.test(t.slice(end, end + 16))) continue;
+    if (!skip(end, v.status === "later" ? v.food!.from : undefined)) add(n, v);
+  }
+  return [...hits.values()];
 }
 
 /** 새 재료를 며칠 지켜볼까 (339·347·350쪽) */
@@ -131,6 +284,8 @@ export type BabyRecipeCheck = {
   blockers: { name: string; verdict: BabyVerdict }[];
   /** 지금은 빼고 만들어야 하는 선택 재료 */
   skip: { name: string; verdict: BabyVerdict }[];
+  /** 먹일 수 있는 시기지만 되도록 피하는 재료 (간·당·가공식품, 꼭 익혀야 하는 생물) */
+  limit: { name: string; verdict: BabyVerdict }[];
   /** 자료에 없는 재료 */
   unknown: string[];
   /** 처음 먹이는 재료 */
@@ -139,15 +294,46 @@ export type BabyRecipeCheck = {
 type Ing = Pick<Ingredient, "name"> & { optional?: boolean; strained?: boolean };
 
 export function checkBabyIngredients(ings: Ing[], ctx: BabyContext, base = 4): BabyRecipeCheck {
-  const out: BabyRecipeCheck = { from: base, blockers: [], skip: [], unknown: [], fresh: [] };
+  const out: BabyRecipeCheck = { from: base, blockers: [], skip: [], limit: [], unknown: [], fresh: [] };
   for (const i of ings) {
     const v = checkBabyFood(i.name, ctx);
     // 우려서 건져 내는 재료는 월령을 따로 보지 않되, 알레르기·이상 반응은 그대로 본다
     if (i.strained && (v.status === "later" || v.status === "limit" || v.status === "unknown")) continue;
     if (v.food && !i.optional && !i.strained) out.from = Math.max(out.from, v.food.from);
     if (v.status === "stop" || v.status === "later") (i.optional ? out.skip : out.blockers).push({ name: i.name, verdict: v });
+    else if (v.status === "limit") out.limit.push({ name: i.name, verdict: v });
     else if (v.status === "unknown") out.unknown.push(i.name);
     else if (v.status === "new" && v.food && !out.fresh.some((x) => x.id === v.food!.id)) out.fresh.push({ id: v.food.id, name: v.food.name });
+  }
+  return out;
+}
+
+/**
+ * AI 이유식에 표에 없는 재료가 있을 때 막아야 하는가. 알레르기·이상 반응이 있거나 이름에 알레르기 유발 재료가 드러나면
+ * ("아몬드버터") 막고, 아보카도·오트밀처럼 표에만 없는 재료는 보여 주되 확인하라고 적는다
+ */
+export const blockUnknown = (name: string, ctx: Ctx): boolean => ctx.allergies.length > 0 || ctx.bad.length > 0 || allergensInName(name).length > 0;
+
+export type BabyReview = {
+  /** 지금 먹이면 안 되는 것 */
+  bad: BabyHit[];
+  /** 되도록 피하는 것 */
+  caution: BabyHit[];
+  /** 표에 없어 판단할 수 없는 것 */
+  unknown: string[];
+};
+/** 레시피 전체(제목·재료·만드는 법)를 본다. 팁은 "돌 뒤에는 소금을 조금"처럼 나중 이야기가 많아 여기서는 보지 않는다 */
+export function reviewBabyRecipe(r: { title?: string; ingredients: Ing[]; steps?: { text: string }[] }, ctx: BabyContext): BabyReview {
+  const c = checkBabyIngredients(r.ingredients, ctx);
+  const known = r.ingredients.map((i) => i.name);
+  const out: BabyReview = { bad: [...c.blockers, ...c.skip].map((x) => ({ word: x.name, verdict: x.verdict })), caution: c.limit.map((x) => ({ word: x.name, verdict: x.verdict })), unknown: c.unknown };
+  const seen = new Set([...out.bad, ...out.caution].map((x) => x.verdict.food?.id).filter(Boolean));
+  const text = [...(r.title ? scanBabyText(r.title, ctx, { known, title: true }) : []), ...(r.steps ?? []).flatMap((s) => scanBabyText(s.text, ctx, { known }))];
+  for (const h of text) {
+    const k = h.verdict.food?.id ?? h.word;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    (h.verdict.status === "limit" ? out.caution : out.bad).push(h);
   }
   return out;
 }

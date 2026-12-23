@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { FamilyProfile, Recipe, RecipeDraft } from "@cook/shared";
+import { isBabyRecipe, type FamilyProfile, type Recipe, type RecipeDraft } from "@cook/shared";
 import { Sheet } from "../../components/Sheet";
 import { AiNotice } from "../../components/AiNotice";
 import { AiProgress } from "../../components/ui/Ai";
@@ -33,6 +33,9 @@ export function AdaptSheet({ recipe, servings, fridge, profile, onClose, onResul
   const abort = useRef<AbortController | null>(null);
   useEffect(() => () => abort.current?.abort(), []);
 
+  // 이미 이유식인 레시피는 무엇으로 바꾸든 아기 기준으로 본다
+  const isBaby = isBabyRecipe(recipe.tags);
+  const forBaby = !!babyCtx && (isBaby || picked.includes(BABY));
   const instruction = [...picked, text.trim()].filter(Boolean).join(", ");
   const run = async () => {
     if (!instruction) { setErr("어떻게 바꿀지 골라 주세요"); return; }
@@ -42,7 +45,7 @@ export function AdaptSheet({ recipe, servings, fridge, profile, onClose, onResul
       const r = await callWorker<AdaptResponse>("/adapt", {
         recipe: { title: recipe.title, servingsBase: recipe.servingsBase, ingredients: recipe.ingredients, steps: recipe.steps, timeMinutes: recipe.timeMinutes, difficulty: recipe.difficulty, tags: recipe.tags, tips: recipe.tips },
         instruction, servings: n, fridge: fridge.slice(0, 150), profile,
-        ...(babyCtx && picked.includes(BABY) ? { baby: babyCtx } : {}),
+        ...(forBaby ? { baby: babyCtx } : {}),
       }, abort.current.signal);
       onResult(r.recipe, r.summary);
     } catch (e) {
@@ -67,12 +70,12 @@ export function AdaptSheet({ recipe, servings, fridge, profile, onClose, onResul
           <p className="text-caption text-ink-3 tabular-nums">{recipe.title} · {recipe.servingsBase}인분 기준</p>
           <p className="mb-2 mt-5 text-caption font-semibold text-ink-2">어떻게 바꿀까요</p>
           <div className="flex flex-wrap gap-2">
-            {(babyCtx ? [BABY, ...PRESETS] : PRESETS).map((p) => {
+            {(babyCtx && !isBaby ? [BABY, ...PRESETS] : PRESETS).map((p) => {
               const on = picked.includes(p);
               return <ChoiceChip key={p} on={on} onClick={() => setPicked((l) => (on ? l.filter((x) => x !== p) : [...l, p]))}>{p}</ChoiceChip>;
             })}
           </div>
-          {babyCtx && picked.includes(BABY) && <p className="mt-2 text-caption text-ink-3 tabular-nums">{babyCtx.months}개월에 안 되는 재료와 간은 빼고 굳기를 맞춰요</p>}
+          {babyCtx && forBaby && <p className="mt-2 text-caption text-ink-3 tabular-nums">{babyCtx.months}개월에 안 되는 재료와 간은 빼고 굳기를 맞춰요</p>}
           {picked.includes(FRIDGE) && <p className="mt-2 text-caption text-ink-3 tabular-nums">냉장고 {fridge.length}개 중에서 골라 써요</p>}
           <TextField wrapClass="mt-5" label="직접 적기" placeholder="예: 버터 없이, 국물 넉넉히" aria-label="바꿀 점" maxLength={150}
             value={text} onChange={(e) => setText(e.target.value)} />

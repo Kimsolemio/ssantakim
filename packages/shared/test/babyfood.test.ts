@@ -44,7 +44,7 @@ describe("개월 수", () => {
 
 describe("이름으로 재료 찾기", () => {
   it.each([
-    ["국내산 한우 안심", "beef"], ["다진 소고기", "beef"], ["소고기 양지", "beef_brisket"], ["한우 등심", "beef_fatty"], ["삼겹살 600g", null], ["대구살", "cod"], ["새우살", "shrimp"], ["냉동 새우", "shrimp"],
+    ["국내산 한우 안심", "beef"], ["다진 소고기", "beef"], ["소고기 양지", "beef_brisket"], ["한우 등심", "beef_fatty"], ["삼겹살 600g", "pork_belly"], ["대구살", "cod"], ["새우살", "shrimp"], ["냉동 새우", "shrimp"],
     ["꿀고구마", "sweet_potato"], ["꿀", "honey"], ["꿀떡", "honey"], ["허니버터칩", "honey"], ["계란", "egg"], ["땅콩버터", "peanut"], ["무가당 플레인 요거트", "plain_yogurt"],
     ["신김치", "kimchi"], ["사과주스", null], ["초코우유", null], ["감자칩", null], ["크림치즈", null], ["만두", null],
   ])("%s → %s", (name, id) => { expect(findBabyFood(name)?.id ?? null).toBe(id); });

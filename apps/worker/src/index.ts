@@ -69,8 +69,9 @@ async function begin<T>(ctx: Ctx, request: Request, env: Env, route: string, sch
   const body = await readJson(request, schema, maxBytes);
   // AI 없이 바로 끝나는 거절(인스타 링크, 열 수 없는 주소)은 사용량을 쓰기 전에
   precheck?.(body);
-  const charged = await chargeUsage(env, user.uid, route, Date.now(), cost?.(body));
-  ctx.refund = () => refundUsage(env, user.uid, charged);
+  const at = Date.now();
+  const charged = await chargeUsage(env, user.uid, route, at, cost?.(body));
+  ctx.refund = () => refundUsage(env, user.uid, charged, at);
   return { user, body };
 }
 
@@ -162,26 +163,30 @@ const SuggestRequest = z.object({
   baby: BabyContext.nullable().optional(),
 });
 
-/** 레시피를 AI에 다시 보낼 때 (물어보기·바꾸기) 크기를 제한한 모양 */
+/**
+ * 레시피를 AI에 다시 보낼 때 (물어보기·바꾸기) 크기를 제한한 모양.
+ * 직접 적은 레시피는 길이 제한이 없으므로, 긴 글 하나 때문에 기능이 아예 막히지 않게 거절하지 않고 잘라서 받는다
+ */
+const cut = (max: number) => z.string().transform((s) => s.slice(0, max));
 const RecipeIn = z.object({
   title: oneLine(100),
   servingsBase: z.number().positive().max(50),
   ingredients: z.array(z.object({
-    name: oneLine(60), key: z.string().max(80).default(""), qty: z.number().nonnegative().nullable(), unit: z.string().max(10),
-    note: z.string().max(200).optional(), group: z.string().max(10).optional(), optional: z.boolean().optional(), scalable: z.boolean().optional(),
+    name: oneLine(60), key: cut(80).default(""), qty: z.number().nonnegative().nullable(), unit: cut(10),
+    note: cut(200).optional(), group: cut(10).optional(), optional: z.boolean().optional(), scalable: z.boolean().optional(),
   })).max(60),
-  steps: z.array(z.object({ order: z.number().int(), text: z.string().max(1000), minutes: z.number().nullable().default(null), ingredientKeys: z.array(z.string().max(80)).max(30).default([]) })).max(40),
+  steps: z.array(z.object({ order: z.number().int(), text: cut(2000), minutes: z.number().nullable().default(null), ingredientKeys: z.array(cut(80)).transform((a) => a.slice(0, 30)).default([]) })).max(40),
   timeMinutes: z.number().nullable().optional(),
-  difficulty: z.string().max(10).optional(),
-  tags: z.array(z.string().max(30)).max(10).default([]),
-  tips: z.array(z.string().max(300)).max(10).default([]),
+  difficulty: cut(10).optional(),
+  tags: z.array(cut(30)).transform((a) => a.slice(0, 10)).default([]),
+  tips: z.array(cut(500)).transform((a) => a.slice(0, 10)).default([]),
 });
 const AskRequest = z.object({
   recipe: RecipeIn,
   servings: z.number().positive().max(50),
   step: z.number().int().positive().max(40).nullable().optional(),
   question: oneLine(300).pipe(z.string().min(1, "질문을 적어 주세요")),
-  history: z.array(z.object({ q: oneLine(300), a: z.string().max(1500) })).transform((h) => h.slice(-6)).default([]),
+  history: z.array(z.object({ q: oneLine(300), a: cut(1500) })).transform((h) => h.slice(-6)).default([]),
   fridge: names(150).default([]),
   baby: BabyContext.nullable().optional(),
 });
@@ -199,6 +204,7 @@ const SubstituteRequest = z.object({
   missing: z.array(z.object({ name: Name, qty: z.number().nonnegative().nullable(), unit: z.string().max(10) })).min(1).transform((a) => a.slice(0, 8)),
   fridge: names(150).default([]),
   staples: names(40, 30).default([]),
+  baby: BabyContext.nullable().optional(),
 });
 
 const NormalizeRequest = z.object({
@@ -263,8 +269,8 @@ async function handle(request: Request, env: Env): Promise<Response> {
     if (url.pathname === "/import/url" && request.method === "POST") {
       const { user, body } = await begin(ctx, request, env, "/import/url", ImportUrlRequest, undefined, undefined, (b) => precheckImportUrl(b.url));
       const r = await importFromUrl(env, body.url);
-      // 릴스라 AI를 부르지 않고 "영상을 봐 주세요"로 끝났으면 사용량을 돌려준다. 영상 장면을 보낼 때 센다
-      if (r.video && r.model === "" && ctx.refund) { const refund = ctx.refund; ctx.refund = null; await refund().catch((err) => console.warn("refund failed", err)); }
+      // AI가 답한 것이 없으면(model 이 빈 글) 사용량을 돌려준다: 릴스라 "영상을 봐 주세요"로 끝났거나, 유튜브 영상을 읽지 못했을 때
+      if (r.model === "" && ctx.refund) { const refund = ctx.refund; ctx.refund = null; await refund().catch((err) => console.warn("refund failed", err)); }
       console.log(JSON.stringify({ route: "import/url", uid: user.uid, via: r.via, hasRecipe: r.result.hasRecipe, video: !!r.video, provider: r.provider, model: r.model }));
       return json(r, 200, cors);
     }
@@ -296,8 +302,9 @@ async function handle(request: Request, env: Env): Promise<Response> {
       if (env.AI_LIMIT && !(await env.AI_LIMIT.limit({ key: `video:${user.uid}` })).success) throw new HttpError(429, "너무 자주 요청했어요. 1분 뒤에 다시 해 주세요", "rate_limited");
       const text = (url.searchParams.get("text") ?? "").slice(0, 8000) || null;
       const link = (url.searchParams.get("url") ?? "").slice(0, 2000) || null;
-      const charged = await chargeUsage(env, user.uid, "/import/video", Date.now());
-      ctx.refund = () => refundUsage(env, user.uid, charged);
+      const at = Date.now();
+      const charged = await chargeUsage(env, user.uid, "/import/video", at);
+      ctx.refund = () => refundUsage(env, user.uid, charged, at);
       const bytes = request.body ? await readCapped(request.body, MAX_UPLOAD_VIDEO, len) : null;
       if (!bytes || bytes.byteLength < 1000) throw new HttpError(400, "영상을 끝까지 받지 못했어요");
       let r;
@@ -363,4 +370,11 @@ async function handle(request: Request, env: Env): Promise<Response> {
   }
 }
 
-export default { fetch: handle } satisfies ExportedHandler<Env>;
+export default {
+  fetch(request, env, ctx) {
+    const done = handle(request, env);
+    // 앱을 닫거나 취소해도 뒷정리(올린 영상 지우기, 사용량 돌려주기)는 마저 한다 (최대 30초)
+    ctx?.waitUntil?.(done.then(() => {}, () => {}));
+    return done;
+  },
+} satisfies ExportedHandler<Env>;

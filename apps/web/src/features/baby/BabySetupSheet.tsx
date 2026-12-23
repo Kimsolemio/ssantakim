@@ -48,7 +48,7 @@ export function BabySetupSheet({ baby, onClose }: { baby: BabyProfile | null; on
       </>
     }>
       <div className="flex flex-col gap-6 pb-2 pt-2">
-        <DateField label="태어난 날" aria-label="태어난 날" value={birth} onChange={setBirth} placeholder="날짜 고르기" helper="개월 수에 맞는 재료와 양을 보여 줘요" />
+        <DateField label="태어난 날" aria-label="태어난 날" value={birth} onChange={setBirth} placeholder="날짜 고르기" helper="개월 수에 맞는 재료와 양을 보여 줘요. 일찍 태어났다면 시작 시기를 의사와 먼저 상의해요" />
         <TextField label="이름이나 별명 (선택)" placeholder="예: 우리 아기" maxLength={20} value={name} onChange={(e) => setName(e.target.value)} />
         <section>
           <h3 className="text-caption font-semibold text-ink-2">알레르기가 있거나 의심되는 것</h3>

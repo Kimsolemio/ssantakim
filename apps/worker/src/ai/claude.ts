@@ -19,19 +19,26 @@ function toClaudeContent(part: AiPart): Anthropic.Beta.BetaContentBlockParam {
   return { type: "image", source: { type: "base64", media_type: part.mediaType, data: part.data } };
 }
 
-/** API가 알려 준 실제 이유 (무엇이 막혔는지 화면에서 바로 알 수 있게) */
-const detail = (e: InstanceType<typeof Anthropic.APIError>) => (e.message ? `: ${e.message.slice(0, 200)}` : "");
+/** API가 알려 준 실제 이유 (무엇이 막혔는지 화면에서 바로 알 수 있게). 오류 본문(JSON) 전체가 아니라 그 안의 글만 */
+function reason(e: InstanceType<typeof Anthropic.APIError>): string {
+  const inner = (e.error as { error?: { message?: unknown } } | undefined)?.error?.message;
+  return (typeof inner === "string" && inner ? inner : e.message ?? "").slice(0, 200);
+}
+const detail = (e: InstanceType<typeof Anthropic.APIError>) => (reason(e) ? `: ${reason(e)}` : "");
 
 function mapError(e: unknown): GenerationError {
   if (e instanceof GenerationError) return e;
+  if (e instanceof Anthropic.APIError && (e.status === 402 || /credit balance/i.test(e.message ?? ""))) {
+    return new GenerationError("AI 크레딧이 다 떨어졌어요. 앱을 설치한 사람에게 알려 주세요 (Anthropic 콘솔 → Billing에서 충전)", 502, "ai_credit");
+  }
   if (e instanceof Anthropic.AuthenticationError) return new GenerationError("AI API 키가 올바르지 않습니다 (Worker 설정 확인)", 502);
   if (e instanceof Anthropic.PermissionDeniedError) return new GenerationError(`이 API 키로는 이 기능을 쓸 수 없습니다${detail(e)}`, 502);
   if (e instanceof Anthropic.NotFoundError) return new GenerationError(`AI 모델을 찾을 수 없습니다 (CLAUDE_MODEL 확인)${detail(e)}`, 502);
   if (e instanceof Anthropic.RateLimitError) return new GenerationError("AI 요청이 너무 많습니다. 잠시 후 다시 시도하세요", 429);
-  if (e instanceof Anthropic.BadRequestError) return new GenerationError(`AI 요청이 거부되었습니다: ${e.message}`, 502);
+  if (e instanceof Anthropic.BadRequestError) return new GenerationError(`AI 요청이 거부되었습니다${detail(e)}`, 502);
   if (e instanceof Anthropic.InternalServerError) return new GenerationError("AI 서버가 바쁩니다. 잠시 후 다시 시도하세요", 503);
   if (e instanceof Anthropic.APIConnectionError) return new GenerationError("AI 서버에 연결하지 못했습니다", 502);
-  if (e instanceof Anthropic.APIError) return new GenerationError(`AI 호출 실패 (${e.status}): ${e.message}`, 502);
+  if (e instanceof Anthropic.APIError) return new GenerationError(`AI 호출 실패 (${e.status})${detail(e)}`, 502);
   return new GenerationError(`AI 호출 실패: ${e instanceof Error ? e.message : String(e)}`, 502);
 }
 

@@ -11,14 +11,29 @@ export const TriedFood = z.object({
 });
 export type TriedFood = z.infer<typeof TriedFood>;
 
+/**
+ * 기록 한 줄이 깨졌다고 아기 정보 전체(알레르기까지)를 잃지 않게 한 줄씩 읽는다.
+ * 깨진 줄은 버리되, 이상 반응이 있었다는 기록은 날짜가 이상해도 남긴다
+ */
+const Tried = z.record(z.string(), z.unknown()).transform((all) => {
+  const out: Record<string, TriedFood> = {};
+  for (const [id, raw] of Object.entries(all)) {
+    const p = TriedFood.safeParse(raw);
+    if (p.success) { out[id] = p.data; continue; }
+    const o = raw as { name?: unknown; result?: unknown } | null;
+    if (o && typeof o === "object" && o.result === "bad") out[id] = { name: typeof o.name === "string" ? o.name.slice(0, 40) : id, firstAt: "2000-01-01", result: "bad" };
+  }
+  return out;
+});
+
 export const BabyProfile = z.object({
-  name: z.string().max(20).default(""),
+  name: z.string().max(20).catch("").default(""),
   birth: YMD,
   /** 이유식을 시작한 날 (아직이면 null) */
-  startedAt: YMD.nullable().default(null),
-  allergies: z.array(z.string()).default([]),
+  startedAt: YMD.nullable().catch(null).default(null),
+  allergies: z.array(z.unknown()).transform((a) => a.filter((x): x is string => typeof x === "string")).default([]),
   /** 재료 id → 기록 */
-  tried: z.record(z.string(), TriedFood).default({}),
+  tried: Tried.default({}),
 });
 export type BabyProfile = z.infer<typeof BabyProfile>;
 

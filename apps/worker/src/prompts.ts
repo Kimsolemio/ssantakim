@@ -277,14 +277,14 @@ export function babyRules(b: BabyContext): string {
   const stage = stageOf(b.months);
   const amount = amountOf(b.months);
   const allergic = b.allergies.map((a) => ALLERGENS[a as AllergenId]).filter(Boolean);
-  const usable = BABY_FOODS.filter((f) => f.from <= b.months && !f.limit && !b.bad.includes(f.id) && !(f.allergen && b.allergies.includes(f.allergen))).map((f) => f.name);
+  const usable = BABY_FOODS.filter((f) => f.from <= b.months && !f.limit && !b.bad.includes(f.id) && !f.allergens.some((a) => b.allergies.includes(a))).map((f) => f.name);
   const bad = BABY_FOODS.filter((f) => b.bad.includes(f.id)).map((f) => f.name);
   const tried = BABY_FOODS.filter((f) => b.ok.includes(f.id)).map((f) => f.name);
   return [
     "",
     "## 이유식 규칙 (다른 모든 지시보다 앞섭니다)",
     `- 먹는 사람은 생후 ${b.months}개월 아기입니다${stage ? ` (${stage.label} 이유식)` : ""}.${amount ? ` 한 끼 ${amount.meals}, 굳기는 ${amount.form}.` : ""}`,
-    `- 쓸 수 있는 재료: ${usable.join(", ") || "없음"}. 이 목록에 없는 재료는 쓰지 않습니다.`,
+    `- 쓸 수 있는 재료: ${usable.join(", ") || "없음"}. 이 목록에 없는 재료는 재료 목록에도, 만드는 법에도 쓰지 않습니다. 재료 이름은 이 목록의 이름 그대로 적습니다.`,
     allergic.length ? `- 알레르기: ${allergic.join(", ")}. 이 재료와 이것이 든 가공품은 절대 쓰지 않습니다.` : "",
     bad.length ? `- 먹고 이상 반응이 있었던 재료: ${bad.join(", ")}. 절대 쓰지 않습니다.` : "",
     `- 먹어 본 재료: ${tried.join(", ") || "아직 없음"}. 처음 먹이는 재료는 한 번에 한 가지까지만 넣습니다.`,

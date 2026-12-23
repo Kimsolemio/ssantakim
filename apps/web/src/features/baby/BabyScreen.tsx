@@ -368,7 +368,7 @@ function FoodSheet({ food, baby, ctx, months, onClose }: PaneProps & { food: Bab
       ) : undefined
     }>
       <div className="flex flex-col gap-3 pb-2">
-        <div className="flex flex-wrap items-center gap-2"><StatusBadge v={v} /><Badge>{food.group}</Badge>{food.allergen && <Badge tone="warning">알레르기 주의: {ALLERGENS[food.allergen]}</Badge>}</div>
+        <div className="flex flex-wrap items-center gap-2"><StatusBadge v={v} /><Badge>{food.group}</Badge>{food.allergens.length > 0 && <Badge tone="warning">알레르기 주의: {food.allergens.map((a) => ALLERGENS[a]).join(", ")}</Badge>}</div>
         <p className="text-body text-ink">{v.reason}</p>
         {food.choke && <Banner kind="warning" title="목 막힘 주의">{food.choke}</Banner>}
         {food.note && food.note !== v.reason && <p className="text-callout text-ink-2">{food.note}</p>}
@@ -406,7 +406,7 @@ function RecipesPane({ months, ctx }: { months: number; ctx: BabyContext }) {
         <Card className="mx-5 overflow-hidden"><ul>
           {list.map(({ r, c }) => {
             const stop = c.blockers.find((b) => b.verdict.status === "stop");
-            const badge = stop ? <Badge tone="danger">{stop.verdict.label}</Badge> : months < c.from ? <Badge>{c.from}개월부터</Badge> : c.fresh.length > 1 ? <Badge tone="warning">새 재료 {c.fresh.length}</Badge> : <Badge tone="success">돼요</Badge>;
+            const badge = stop ? <Badge tone="danger">{stop.verdict.label}</Badge> : months < c.from ? <Badge>{c.from}개월부터</Badge> : c.limit.length > 0 ? <Badge tone="warning">간 확인</Badge> : c.fresh.length > 1 ? <Badge tone="warning">새 재료 {c.fresh.length}</Badge> : <Badge tone="success">돼요</Badge>;
             return <RecipeRow key={r.id} r={r} testId="baby-recipe" badge={badge} onClick={() => setOpen(r)} sub={<span className="text-ink-3">{r.ingredients.filter((i) => i.name !== "물").map((i) => i.name).join(", ")}</span>} />;
           })}
         </ul></Card>
@@ -454,6 +454,7 @@ function RecipeSheet({ r, ctx, months, onClose }: { r: BabyRecipe; ctx: BabyCont
         {c.blockers.length > 0 && <Banner kind={c.blockers.some((b) => b.verdict.status === "stop") ? "danger" : "warning"} title={months < c.from ? `${c.from}개월부터 먹여요` : "지금은 먹이지 않아요"}>{c.blockers.map((b) => `${b.name}: ${b.verdict.label}`).join(", ")}</Banner>}
         {c.blockers.length === 0 && months < c.from && <Banner kind="warning" title={`${c.from}개월부터 먹여요`} />}
         {c.skip.length > 0 && <Banner kind="warning" title="이 재료는 빼고 만들어요">{c.skip.map((b) => `${b.name}(${b.verdict.label})`).join(", ")}</Banner>}
+        {c.limit.length > 0 && <Banner kind="warning" title="되도록 적게 쓰거나 빼요">{c.limit.map((b) => b.name).join(", ")}. {months < 24 ? "두 돌 전에는 간을 하지 않아도 괜찮아요" : "간은 어른보다 훨씬 약하게 해요"}</Banner>}
         {c.fresh.length > 1 && c.blockers.length === 0 && <Banner kind="info" title={`처음 먹이는 재료가 ${c.fresh.length}가지예요`}>{c.fresh.map((x) => x.name).join(", ")}. 한 가지씩 먼저 먹여 본 뒤에 섞어요</Banner>}
         <section>
           <h3 className="pb-1 text-headline text-ink">재료</h3>

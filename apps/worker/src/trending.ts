@@ -95,8 +95,16 @@ export function cleanIngredient(raw: string | null | undefined): string | null {
 
 async function youtubeGet(f: typeof fetch, path: string, params: Record<string, string>, key: string): Promise<any> {
   const qs = new URLSearchParams({ ...params, key });
-  const r = await f(`${API}/${path}?${qs}`, { signal: AbortSignal.timeout(10_000) });
-  if (r.ok) return r.json();
+  const failed = () => new TrendingError(502, "유튜브에서 인기 영상을 가져오지 못했어요. 잠시 뒤 다시 시도해 주세요", "youtube_error");
+  let r: Response;
+  try {
+    r = await f(`${API}/${path}?${qs}`, { signal: AbortSignal.timeout(10_000) });
+    if (r.ok) return await r.json();
+  } catch (e) {
+    // 오류 글에 키가 든 주소가 섞일 수 있어 종류만 남긴다
+    console.warn(JSON.stringify({ route: "trending", youtube: path, failed: e instanceof Error ? e.name : "unknown" }));
+    throw failed();
+  }
   const j = (await r.json().catch(() => null)) as { error?: { errors?: { reason?: string }[]; message?: string } } | null;
   const reason = j?.error?.errors?.[0]?.reason ?? "";
   // 키 값이 들어 있을 수 있는 원문 주소는 남기지 않는다
@@ -107,7 +115,7 @@ async function youtubeGet(f: typeof fetch, path: string, params: Record<string, 
   if (r.status === 400 || r.status === 403) {
     throw new TrendingError(503, "유튜브 API 키가 맞지 않거나 YouTube Data API가 꺼져 있어요. 앱을 설치한 사람에게 알려 주세요", "youtube_key");
   }
-  throw new TrendingError(502, "유튜브에서 인기 영상을 가져오지 못했어요. 잠시 뒤 다시 시도해 주세요", "youtube_error");
+  throw failed();
 }
 
 async function search(f: typeof fetch, key: string, q: string, country: Country, lang: string, day: string): Promise<string[]> {

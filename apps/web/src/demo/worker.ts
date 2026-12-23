@@ -1,5 +1,5 @@
 /** 체험판 전용: AI 서버(Worker) 대신 미리 준비한 예시 답을 조금 기다렸다 돌려준다 */
-import { BABY_RECIPES, addDays, babyRecipeDraft, babyRecipeReady, checkBabyRecipe, localDate, sameFood, type BabyContext, type RecipeDraft } from "@cook/shared";
+import { BABY_RECIPES, addDays, babyRecipeDraft, babyRecipeReady, checkBabyFood, checkBabyRecipe, localDate, sameFood, type BabyContext, type RecipeDraft } from "@cook/shared";
 import { demoRecipeFor, DEMO_RECIPES } from "./recipes";
 
 type Body = Record<string, unknown> & {
@@ -73,6 +73,7 @@ export async function demoWorker<T>(path: string, body: Body = {}, signal?: Abor
     }
     case "/ask": {
       const q = String(body.question ?? "");
+      if (body.baby) return reply(1200, { answer: "**체험판 예시 답변이에요.** 재료 탭에서 지금 먹일 수 있는 재료인지 먼저 확인해 주세요. 두 돌 전에는 간을 하지 않아도 괜찮아요.", followups: ["굳기는 어느 정도?", "미리 만들어 둬도 돼?"] });
       const answer = /대신|없으면|없어/.test(q) ? "**체험판 예시 답변이에요.** 비슷한 맛을 내는 재료로 바꾸면 돼요. 예를 들어 간장이 없으면 소금을 조금씩 넣어 간을 보세요."
         : /미리|보관|남은/.test(q) ? "**체험판 예시 답변이에요.** 식힌 뒤 밀폐 용기에 담아 냉장 2일까지 괜찮아요. 데울 때 물을 조금 더해 주세요."
           : /얼마|양|몇/.test(q) ? "**체험판 예시 답변이에요.** 2인분 기준으로 레시피 양 그대로면 충분해요. 싱거우면 마지막에 조금씩 더하세요."
@@ -84,7 +85,9 @@ export async function demoWorker<T>(path: string, body: Body = {}, signal?: Abor
       return reply(2000, { summary: `${body.instruction}에 맞게 양념을 조절했어요 (체험판 예시)`, recipe: { ...base, title: `${base.title} (${body.instruction})`, source: { type: "generated" }, servingsBase: Number(body.servings ?? base.servingsBase) } });
     }
     case "/substitute": {
-      const fridge = body.fridge ?? [];
+      const b = body.baby;
+      const fridge = (body.fridge ?? []).filter((n) => !b || ["ok", "new"].includes(checkBabyFood(n, b).status));
+      if (b) return reply(1200, { items: (body.missing ?? []).map((m, i) => ({ ingredient: m.name, skippable: false, options: fridge[i] ? [{ name: fridge[i], fromFridge: true, amount: "조금", how: "체험판 예시: 비슷한 역할을 해요" }] : [] })) });
       return reply(1200, { items: (body.missing ?? []).map((m, i) => ({ ingredient: m.name, skippable: true, options: [{ name: fridge[i] ?? "비슷한 재료", fromFridge: !!fridge[i], amount: "조금", how: "체험판 예시: 비슷한 역할을 해요" }] })) });
     }
     case "/suggest": {

@@ -52,6 +52,28 @@ async function runImport(ai: AiProvider, parts: AiPart[], source: RecipeSource, 
   return { result, via, provider: ai.name, model: out.model };
 }
 
+/** AI가 이미 일을 해 요금이 나간 뒤의 실패로 표시한다 (하루 사용량을 돌려주지 않는다) */
+function spent(e: unknown): unknown {
+  if (e instanceof GenerationError) e.billed = true;
+  return e;
+}
+
+/**
+ * Gemini에 영상을 보여 준다. 무료 등급은 모델이 붐비거나(503) 모델별 한도에 자주 걸려서, 그때는 다음 모델로 한 번 더 한다
+ */
+async function runGeminiVideo(env: ImportEnv, apiKey: string, parts: AiPart[], source: RecipeSource, via: ImportVia, f: typeof fetch): Promise<ImportResponse> {
+  const models = [...new Set([env.GEMINI_MODEL || GEMINI_DEFAULT_MODEL, env.GEMINI_FALLBACK_MODEL].filter((m): m is string => !!m))];
+  for (let i = 0; ; i++) {
+    try {
+      return await runImport(geminiProvider({ apiKey, model: models[i], fetch: f }), parts, source, via);
+    } catch (e) {
+      const retry = e instanceof GenerationError && (e.code === "ai_busy" || e.code === "ai_quota" || e.code === "model_missing");
+      if (!retry || i + 1 >= models.length) throw e;
+      console.warn(JSON.stringify({ route: "video", model: models[i], next: models[i + 1], code: (e as GenerationError).code }));
+    }
+  }
+}
+
 /** 리다이렉트를 따라가되 매번 안전한 주소인지 확인한다 */
 async function safeFetch(url: string, f: typeof fetch, init: RequestInit = {}): Promise<Response> {
   let current = url;
@@ -130,9 +152,8 @@ export async function importFromUrl(env: ImportEnv, rawUrl: string, f: typeof fe
     }
     // 설명란에 레시피가 없으면 영상 자체를 본다 (Gemini 키가 있을 때만)
     if (env.GEMINI_API_KEY) {
-      const gem = geminiProvider({ apiKey: env.GEMINI_API_KEY, model: env.GEMINI_MODEL, fetch: f });
       try {
-        const video = await runImport(gem, [{ type: "youtube", url: canonical }, { type: "text", text: `${header}\n\n영상에서 보여 주는 요리의 재료와 조리 순서를 정리해 주세요.` }], source, "youtube_video");
+        const video = await runGeminiVideo(env, env.GEMINI_API_KEY, [{ type: "youtube", url: canonical }, { type: "text", text: `${header}\n\n영상에서 보여 주는 요리의 재료와 조리 순서를 정리해 주세요.` }], source, "youtube_video", f);
         if (video.result.hasRecipe || !first) return video;
       } catch (e) {
         // 영상 분석이 실패해도 (긴 영상, 무료 한도 등) 설명란 결과나 "못 찾음" 안내는 돌려준다
@@ -169,11 +190,12 @@ export async function importFromUrl(env: ImportEnv, rawUrl: string, f: typeof fe
       });
     } catch (e) {
       console.warn("claude web_fetch failed", e instanceof Error ? e.message : e);
-      throw why;
+      throw e instanceof GenerationError && e.billed ? spent(why) : why;
     }
-    if (r.text.replace(/\s/g, "").length < 40 || /^레시피 없음/.test(r.text.trim())) throw why;
+    // 여기부터는 AI가 웹을 읽어 요금이 나갔다: 못 찾았거나 정리에 실패해도 사용량을 돌려주지 않는다
+    if (r.text.replace(/\s/g, "").length < 40 || /^레시피 없음/.test(r.text.trim())) throw spent(why);
     const parts: AiPart[] = [{ type: "text", text: `웹 페이지 (AI가 직접 읽음)\n주소: ${url}\n\n${r.text.slice(0, 15000)}` }];
-    return runImport(importAi(env, parts), parts, { type: "web", url }, "page");
+    try { return await runImport(importAi(env, parts), parts, { type: "web", url }, "page"); } catch (e) { throw spent(e); }
   };
   let res: Response;
   try {
@@ -185,7 +207,10 @@ export async function importFromUrl(env: ImportEnv, rawUrl: string, f: typeof fe
   if (!res.ok) return viaClaude(new GenerationError(`페이지를 열지 못했습니다 (${res.status}). 본문을 복사해 붙여넣어 주세요.`, 502, "fetch_failed"));
   const ct = res.headers.get("content-type") ?? "";
   if (ct && !/html|text\/plain/i.test(ct)) throw new GenerationError("웹 페이지가 아닌 주소입니다", 422, "not_html");
-  const html = await readLimited(res, 2_000_000);
+  let html: string;
+  // 머리글만 보내고 멈추는 느린 페이지: "서버 오류"가 아니라 못 연 페이지로 다룬다
+  try { html = await readLimited(res, 2_000_000); }
+  catch { return viaClaude(new GenerationError("페이지가 너무 느려 다 읽지 못했어요. 본문을 복사해 붙여넣어 주세요.", 502, "fetch_failed")); }
   const title = metaContent(html, "og:title") ?? (/<title[^>]*>([^<]*)<\/title>/i.exec(html)?.[1]?.trim() || null);
   const source: RecipeSource = { type: "web", url, ...(title ? { title } : {}) };
   const ld = jsonLdRecipeText(html);
@@ -244,18 +269,9 @@ async function watchVideo(
   if (!type) throw new GenerationError("이 영상 형식은 AI가 읽지 못해요", 415, "video_type");
   const file = await geminiUploadVideo(env.GEMINI_API_KEY, video.bytes, type, f);
   const parts: AiPart[] = [{ type: "file", uri: file.uri, mediaType: file.mediaType }, { type: "text", text: `${intro}\n\n${VIDEO_READ_PROMPT}` }];
-  // 무료 등급은 모델이 붐비거나(503) 모델별 한도에 자주 걸린다: 올린 파일은 그대로 두고 다음 모델로 한 번 더
-  const models = [...new Set([env.GEMINI_MODEL || GEMINI_DEFAULT_MODEL, env.GEMINI_FALLBACK_MODEL].filter((m): m is string => !!m))];
+  // 모델을 바꿔 다시 할 때도 올린 파일은 그대로 쓰고, 끝나면 한 번 지운다
   try {
-    for (let i = 0; ; i++) {
-      try {
-        return await runImport(geminiProvider({ apiKey: env.GEMINI_API_KEY, model: models[i], fetch: f }), parts, source, via);
-      } catch (e) {
-        const retry = e instanceof GenerationError && (e.code === "ai_busy" || e.code === "ai_quota" || e.code === "model_missing");
-        if (!retry || i + 1 >= models.length) throw e;
-        console.warn(JSON.stringify({ route: "video", model: models[i], next: models[i + 1], code: (e as GenerationError).code }));
-      }
-    }
+    return await runGeminiVideo(env, env.GEMINI_API_KEY, parts, source, via, f);
   } finally {
     await file.remove();
   }
@@ -352,7 +368,7 @@ async function importInstagram(env: ImportEnv, rawUrl: string, f: typeof fetch):
     throw instagramBlocked(undefined, true);
   }
   const parts: AiPart[] = [{ type: "text", text: `${header}\n\n(AI가 직접 읽은 캡션)\n${r.text.slice(0, 8000)}` }];
-  return runImport(importAi(env, parts), parts, source, "instagram_caption");
+  try { return await runImport(importAi(env, parts), parts, source, "instagram_caption"); } catch (e) { throw spent(e); }
 }
 
 /**

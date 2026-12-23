@@ -3,12 +3,20 @@
  * (아이폰 홈 화면 앱끼리는 링크로 서로 열리지 않아 붙여넣기가 가장 확실하다)
  * 이름은 넣지 않는다. 태어난 날·시작일·알레르기·재료별 결과만 들어간다.
  */
+import { localDate } from "../keys";
 import { ALLERGENS } from "./foods";
 import { babyFoodById } from "./logic";
 import type { BabyProfile, TriedFood } from "./profile";
 
 const HEAD = "EUS1.";
 const YMD = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
+/** 달력에 있는 날이고 오늘보다 뒤가 아닌가 (2월 31일, 내년 생일은 받지 않는다) */
+const realDay = (s: unknown, today: string): s is string => {
+  if (typeof s !== "string" || !YMD.test(s) || s > today) return false;
+  const [y, m, d] = s.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d)).getUTCDate() === d;
+};
+const isAllergen = (a: unknown): a is string => typeof a === "string" && Object.hasOwn(ALLERGENS, a);
 const SHORT = { ok: "o", bad: "x", watching: "w" } as const;
 const LONG: Record<string, TriedFood["result"]> = { o: "ok", x: "bad", w: "watching" };
 export type BabyLink = Pick<BabyProfile, "birth" | "startedAt" | "allergies" | "tried">;
@@ -18,21 +26,21 @@ const dec = (s: string) => atob(s.replace(/-/g, "+").replace(/_/g, "/"));
 
 export function encodeBabyLink(p: BabyLink): string {
   const tried = Object.entries(p.tried).filter(([id]) => babyFoodById(id)).map(([id, t]) => `${id}~${t.firstAt}~${SHORT[t.result]}`);
-  return HEAD + enc(JSON.stringify([p.birth, p.startedAt ?? "", p.allergies.filter((a) => a in ALLERGENS), tried]));
+  return HEAD + enc(JSON.stringify([p.birth, p.startedAt ?? "", p.allergies.filter(isAllergen), tried]));
 }
 
 /** 붙여 넣은 글에서 코드를 찾아 읽는다. 코드가 아니거나 깨졌으면 null */
-export function decodeBabyLink(text: string): BabyLink | null {
+export function decodeBabyLink(text: string, today = localDate()): BabyLink | null {
   const m = /EUS1\.([A-Za-z0-9_-]{20,20000})/.exec(text);
   if (!m) return null;
   try {
     const [birth, startedAt, allergies, tried] = JSON.parse(dec(m[1])) as [unknown, unknown, unknown, unknown];
-    if (typeof birth !== "string" || !YMD.test(birth) || !Array.isArray(allergies) || !Array.isArray(tried)) return null;
-    const out: BabyLink = { birth, startedAt: typeof startedAt === "string" && YMD.test(startedAt) ? startedAt : null, allergies: allergies.filter((a): a is string => typeof a === "string" && a in ALLERGENS), tried: {} };
+    if (!realDay(birth, today) || !Array.isArray(allergies) || !Array.isArray(tried)) return null;
+    const out: BabyLink = { birth, startedAt: realDay(startedAt, today) ? startedAt : null, allergies: allergies.filter(isAllergen), tried: {} };
     for (const row of tried.slice(0, 250)) {
       const [id, firstAt, r] = String(row).split("~");
       const food = babyFoodById(id);
-      if (food && YMD.test(firstAt ?? "") && LONG[r]) out.tried[id] = { name: food.name, firstAt, result: LONG[r] };
+      if (food && realDay(firstAt, today) && Object.hasOwn(LONG, r ?? "")) out.tried[id] = { name: food.name, firstAt, result: LONG[r] };
     }
     return out;
   } catch { return null; }

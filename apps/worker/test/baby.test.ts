@@ -100,3 +100,74 @@ describe("바꾸기·물어보기", () => {
     expect(systemOf(calls[0])).toMatch(/생후 7개월[\s\S]*119/);
   });
 });
+
+describe("AI가 재료 목록 밖에 숨겨 넣은 재료", () => {
+  const steps = (r: any, ...texts: string[]) => ({ ...r, steps: texts.map((text, i) => ({ order: i + 1, text, minutes: null, ingredientKeys: [] })) });
+  const ok = () => steps(recipe("감자죽", ["불린 쌀", "감자"]), "감자를 삶아 으깨요.");
+
+  it("만드는 법에만 꿀이 나와도 다시 만들고, 또 나오면 보여 주지 않는다", async () => {
+    const bad = steps(recipe("감자죽", ["불린 쌀", "감자"]), "감자를 삶아요.", "꿀 1큰술을 넣고 섞어요.");
+    const calls = stubFetch([bad, ok()]);
+    const r = await post("/recipe", { dish: "감자죽", servings: 1, baby });
+    expect(r.status).toBe(200);
+    expect(userOf(calls[1])).toContain("꿀(돌 전 금지)");
+    vi.unstubAllGlobals();
+    stubFetch([bad]);
+    const again = await post("/recipe", { dish: "감자죽", servings: 1, baby });
+    expect(again.status).toBe(422);
+    expect(JSON.stringify(await again.json())).not.toContain("1큰술");
+  });
+  it("두 돌 전에는 간한 레시피를 받지 않는다", async () => {
+    stubFetch([recipe("감자조림", ["감자", "간장"])]);
+    expect((await post("/recipe", { dish: "감자조림", servings: 1, baby: { ...baby, months: 14 } })).status).toBe(422);
+  });
+  it("안 되는 재료가 나오는 팁과 메모만 지우고, 어른 몫 이야기는 남긴다", async () => {
+    const r0 = { ...ok(), tips: ["소금을 한 꼬집 넣으면 맛있어요.", "소금은 넣지 않아요.", "덜어 낸 뒤 어른 몫은 간장으로 간해요."] };
+    r0.ingredients[1] = { ...r0.ingredients[1], note: "버터에 볶은 것" } as any;
+    const calls = stubFetch([r0]);
+    const j = await (await post("/recipe", { dish: "감자죽", servings: 1, baby })).json() as any;
+    expect(calls).toHaveLength(1);
+    expect(j.recipe.tips).toEqual(["소금은 넣지 않아요.", "덜어 낸 뒤 어른 몫은 간장으로 간해요."]);
+    expect(j.recipe.ingredients[1].note).toBeUndefined();
+  });
+  it("표에만 없는 재료는 확인하라고 적고, 알레르기가 있으면 막는다", async () => {
+    const avocado = steps(recipe("아보카도 감자 무스", ["아보카도", "감자"]), "으깨 섞어요.");
+    const calls = stubFetch([avocado]);
+    const j = await (await post("/recipe", { dish: "아보카도 무스", servings: 1, baby: { ...baby, allergies: [], bad: [] } })).json() as any;
+    expect(calls).toHaveLength(1);
+    expect(j.recipe.tips[0]).toBe("아보카도: 이유식 표에 없는 재료예요. 먹이기 전에 확인해 주세요");
+    expect((await post("/recipe", { dish: "아보카도 무스", servings: 1, baby })).status).toBe(422);
+    vi.unstubAllGlobals();
+    stubFetch([recipe("아몬드 감자", ["아몬드버터", "감자"])]);
+    expect((await post("/recipe", { dish: "아몬드 감자", servings: 1, baby: { ...baby, allergies: [], bad: [] } })).status).toBe(422);
+  });
+  it("추천 이름·이유에 붙여 쓴 재료도 거른다", async () => {
+    const names = ["두부간장조림", "두부 간장조림", "두부계란찜", "땅콩죽", "새우젓 두부찜"];
+    stubFetch([{ suggestions: [...names.map((t) => s(t, ["두부"])), { ...s("두부무침", ["두부"]), reason: "꿀을 살짝 넣으면 잘 먹어요" }, s("두부 감자죽", ["두부", "감자"])] }]);
+    const j = await (await post("/suggest", { items: [{ name: "두부" }, { name: "감자" }], servings: 1, count: 5, baby })).json() as any;
+    expect(j.suggestions.map((x: any) => x.title)).toEqual(["두부 감자죽"]);
+  });
+  it("바꾸기 설명에 안 되는 재료를 넣었다는 말은 내보내지 않는다", async () => {
+    stubFetch([{ summary: "꿀을 넣어 달게 했어요", recipe: ok() }]);
+    const j = await (await post("/adapt", { recipe: SAMPLE_RECIPE, instruction: "더 달게", servings: 1, baby })).json() as any;
+    expect(j.summary).toBe("7개월에 맞게 바꿨어요");
+  });
+  it("물어보기: 위험한 답에는 경고를 앞에, 119 안내가 있으면 뒤에 붙인다", async () => {
+    const ask = async (answer: string) => {
+      vi.unstubAllGlobals(); stubFetch([{ answer, followups: [] }]);
+      return (await (await post("/ask", { recipe: SAMPLE_RECIPE, servings: 1, question: "달게 하려면?", baby })).json() as any).answer as string;
+    };
+    expect(await ask("꿀을 조금 넣으면 돼요.")).toMatch(/^\*\*7개월 아기에게 안 되는 재료가 나왔어요: 꿀/);
+    expect(await ask("꿀은 절대 넣지 마세요. 배를 갈아 넣어요.")).toBe("꿀은 절대 넣지 마세요. 배를 갈아 넣어요.");
+    expect(await ask("숨을 잘 못 쉬면 바로 119에 전화해요. 땅콩을 먹었다고 말해요.")).toMatch(/^숨을 잘 못 쉬면 바로 119/);
+  });
+  it("대체 재료: 지금 먹일 수 있는 것만 보내고 보여 준다", async () => {
+    const opt = (name: string, how = "비슷해요") => ({ name, fromFridge: true, amount: "조금", how });
+    const calls = stubFetch([{ items: [{ ingredient: "분유물", options: [opt("우유"), opt("꿀"), opt("아몬드밀크"), opt("감자", "꿀을 섞어 넣어요"), opt("고구마")], skippable: false }] }]);
+    const r = await post("/substitute", { title: "감자 수프", all: ["감자", "분유물"], missing: [{ name: "분유물", qty: 50, unit: "ml" }], fridge: ["우유", "꿀", "고구마"], staples: ["소금", "간장"], baby });
+    expect(r.status).toBe(200);
+    expect((await r.json() as any).items[0].options.map((o: any) => o.name)).toEqual(["고구마"]);
+    expect(systemOf(calls[0])).toContain("생후 7개월");
+    for (const no of ["꿀", "소금", "간장"]) expect(userOf(calls[0])).not.toContain(no);
+  });
+});

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { formatAmount, type Ingredient } from "@cook/shared";
+import { formatAmount, type BabyContext, type Ingredient } from "@cook/shared";
 import { callWorker, ApiError } from "../../lib/api";
 import { Sheet } from "../../components/Sheet";
 import { AiNotice } from "../../components/AiNotice";
@@ -20,8 +20,10 @@ export function SubstitutePanel({ onFind }: { onFind: () => void }) {
 const row = `${rowLine} before:left-5 px-5 py-3`;
 
 /** 없는 재료를 무엇으로 대신할지 (Claude). 냉장고에 있는 것을 먼저. 열자마자 찾는다 */
-export function SubstituteSheet({ title, all, missing, fridge, staples, onClose, onShop }: {
+export function SubstituteSheet({ title, all, missing, fridge, staples, baby, onClose, onShop }: {
   title: string; all: string[]; missing: Missing[]; fridge: string[]; staples: string[];
+  /** 이유식 레시피면 개월 수·알레르기에 맞는 것만 찾는다 */
+  baby?: BabyContext | null;
   onClose: () => void;
   /** 대신할 게 없을 때 "장보기에 담기" */
   onShop?: () => void;
@@ -34,7 +36,7 @@ export function SubstituteSheet({ title, all, missing, fridge, staples, onClose,
     setBusy(true); setErr(null);
     abort.current = new AbortController();
     try {
-      const r = await callWorker<SubResponse>("/substitute", { title, all, missing, fridge: fridge.slice(0, 150), staples }, abort.current.signal);
+      const r = await callWorker<SubResponse>("/substitute", { title, all, missing, fridge: fridge.slice(0, 150), staples, ...(baby ? { baby } : {}) }, abort.current.signal);
       setRes(r.items.length ? r.items : missing.map((m) => ({ ingredient: m.name, options: [], skippable: false })));
     } catch (e) {
       if (abort.current?.signal.aborted) return;

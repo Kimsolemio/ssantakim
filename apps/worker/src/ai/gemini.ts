@@ -103,7 +103,12 @@ async function removeFile(apiKey: string, name: string, f: typeof fetch): Promis
 export async function geminiUploadVideo(
   apiKey: string, bytes: Uint8Array, mediaType: string, f: typeof fetch = lazyFetch, pollMs = 2000,
 ): Promise<{ uri: string; mediaType: string; remove: () => Promise<void> }> {
-  const start = await f(`${GEMINI_API}/upload/v1beta/files`, {
+  // 연결이 끊기거나 시간이 다 되면 "서버 오류"가 아니라 올리지 못했다고 알린다
+  const send: typeof fetch = async (input, init) => {
+    try { return await f(input, init); }
+    catch (e) { console.warn("gemini upload failed", e instanceof Error ? e.message : e); throw new GenerationError("영상을 AI에 올리지 못했어요 (연결)", 502); }
+  };
+  const start = await send(`${GEMINI_API}/upload/v1beta/files`, {
     method: "POST",
     headers: {
       "x-goog-api-key": apiKey, "X-Goog-Upload-Protocol": "resumable", "X-Goog-Upload-Command": "start",
@@ -119,7 +124,7 @@ export async function geminiUploadVideo(
   try { target = new URL(uploadUrl ?? ""); } catch { /* 주소 없음 */ }
   // 올릴 곳은 Gemini 서버여야 한다 (키를 다른 곳에 보내지 않게)
   if (!start.ok || !target || target.protocol !== "https:" || target.hostname !== GEMINI_HOST) throw new GenerationError(`영상을 AI에 올리지 못했어요 (${start.status})`, 502);
-  const up = await f(target.toString(), {
+  const up = await send(target.toString(), {
     method: "POST",
     headers: { "x-goog-api-key": apiKey, "X-Goog-Upload-Offset": "0", "X-Goog-Upload-Command": "upload, finalize" },
     body: bytes,

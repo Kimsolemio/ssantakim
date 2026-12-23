@@ -171,13 +171,19 @@ export async function chargeUsage(env: GuardEnv, uid: string, route: string, now
   return cost;
 }
 
-/** AI 호출이 실패하면 미리 더한 하루 사용량을 돌려준다 (1분 한도는 돌려줄 수 없다) */
-export async function refundUsage(env: GuardEnv, uid: string, cost: number, now = Date.now()): Promise<void> {
+/** AI 호출이 실패하면 미리 더한 하루 사용량을 돌려준다 (1분 한도는 돌려줄 수 없다). now 는 더한 때 (자정을 넘겨도 그날 몫에서 뺀다) */
+export async function refundUsage(env: GuardEnv, uid: string, cost: number, now = Date.now(), retryMs = 1100): Promise<void> {
   if (!env.USAGE || cost <= 0) return;
   const day = kstDay(now);
-  const keys = [`u:${day}:${uid}`, `t:${day}`];
-  const vals = await Promise.all(keys.map((k) => env.USAGE!.get(k)));
-  await Promise.all(keys.map((k, i) => env.USAGE!.put(k, String(Math.max(0, Number(vals[i] ?? 0) - cost)), { expirationTtl: 60 * 60 * 48 })));
+  const giveBack = async (k: string) => {
+    const v = Number((await env.USAGE!.get(k)) ?? 0);
+    await env.USAGE!.put(k, String(Math.max(0, v - cost)), { expirationTtl: 60 * 60 * 48 });
+  };
+  await Promise.all([`u:${day}:${uid}`, `t:${day}`].map(async (k) => {
+    // KV는 같은 이름에 1초에 한 번만 쓸 수 있다: 더하자마자 바로 실패한 요청은 잠깐 뒤 한 번 더 쓴다
+    try { await giveBack(k); }
+    catch { await new Promise((r) => setTimeout(r, retryMs)); await giveBack(k); }
+  }));
 }
 
 /** 오늘 사용량. remaining 은 내 한도와 가족 전체 한도 중 적은 쪽 */

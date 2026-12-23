@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowUpRight, Check, ChevronRight, Ellipsis, Folder, Pencil, Star, Timer, Trash2 } from "lucide-react";
-import { checkBabyIngredients, findDislikes, isBabyRecipe, isStandardKey, type Ingredient, type IngredientMatch, type Recipe } from "@cook/shared";
+import { reviewBabyRecipe, findDislikes, isBabyRecipe, isStandardKey, type Ingredient, type IngredientMatch, type Recipe } from "@cook/shared";
 import { FullScreen } from "../../components/FullScreen";
 import { Sheet } from "../../components/Sheet";
 import { Button } from "../../components/ui/Button";
@@ -98,11 +98,12 @@ export function RecipeDetail({ recipe, recipeId, folders, onClose, onEdit, onTog
   const dislikes = useMemo(() => [...new Set(findDislikes(recipe.ingredients, family?.profile.dislikes ?? []).map((h) => h.word))], [recipe.ingredients, family?.profile.dislikes]);
   // 이유식 레시피는 저장한 뒤에도 지금 개월 수·알레르기로 다시 본다
   const { ctx: babyCtx } = useBaby();
-  const babyBad = useMemo(() => {
-    if (!babyCtx || !isBabyRecipe(recipe.tags)) return [];
-    const c = checkBabyIngredients(recipe.ingredients.map((i) => ({ ...i, strained: !!i.note?.includes("우려서 건져요") })), babyCtx);
-    return [...c.blockers, ...c.skip].map((b) => `${b.name}(${b.verdict.label})`);
-  }, [babyCtx, recipe.ingredients, recipe.tags]);
+  const baby = babyCtx && isBabyRecipe(recipe.tags) ? babyCtx : null;
+  const babyCheck = useMemo(() => {
+    if (!baby) return null;
+    const v = reviewBabyRecipe({ title: recipe.title, steps: recipe.steps, ingredients: recipe.ingredients.map((i) => ({ ...i, strained: !!i.note?.includes("우려서 건져요") })) }, baby);
+    return { bad: v.bad.map((h) => `${h.word}(${h.verdict.label})`), care: [...v.caution.map((h) => `${h.word}(${h.verdict.label})`), ...v.unknown.map((n) => `${n}(확인 필요)`)] };
+  }, [baby, recipe.title, recipe.steps, recipe.ingredients]);
   const staples = family?.profile.staples ?? [...DEFAULT_STAPLES];
 
   // 머리의 제목은 비워 두고, 큰 제목이 위로 사라지면 나타낸다
@@ -200,7 +201,8 @@ export function RecipeDetail({ recipe, recipeId, folders, onClose, onEdit, onTog
         <AiPill onClick={() => setAdapting({})}>레시피 바꾸기</AiPill>
         <AiPill onClick={() => setAsking(true)}>셰프에게 묻기</AiPill>
       </AiToolbar>
-      {babyBad.length > 0 && <Banner kind="danger" className="mx-5 mb-5" title="지금 아기에게 안 되는 재료가 있어요">{babyBad.join(", ")}</Banner>}
+      {babyCheck && babyCheck.bad.length > 0 && <Banner kind="danger" className="mx-5 mb-5" title="지금 아기에게 안 되는 재료가 있어요">{babyCheck.bad.join(", ")}</Banner>}
+      {babyCheck && babyCheck.care.length > 0 && <Banner kind="warning" className="mx-5 mb-5" title="먹이기 전에 확인할 재료가 있어요">{babyCheck.care.join(", ")}</Banner>}
       {dislikes.length > 0 && (
         <Banner kind="warning" className="mx-5 mb-5" title={`싫어하는 재료가 있어요: ${dislikes.join(", ")}`}
           action={{ label: "빼고 바꾸기", onClick: () => setAdapting({ text: `${dislikes.join(", ")} 빼고` }) }} />
@@ -272,7 +274,7 @@ export function RecipeDetail({ recipe, recipeId, folders, onClose, onEdit, onTog
       )}
       {subFor && (
         <SubstituteSheet title={recipe.title} all={recipe.ingredients.map((i) => i.name)} missing={subFor}
-          fridge={fridge.map((f) => f.name)} staples={staples}
+          fridge={fridge.map((f) => f.name)} staples={staples} baby={baby}
           onClose={() => setSubFor(null)} onShop={() => { setSubFor(null); setShopSheet(true); }} />
       )}
       {planning && recipeId && <AddToPlanSheet recipe={recipe} recipeId={recipeId} servings={servings} onClose={() => setPlanning(false)} />}
