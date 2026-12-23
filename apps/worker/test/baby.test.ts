@@ -126,7 +126,7 @@ describe("AI가 재료 목록 밖에 숨겨 넣은 재료", () => {
     expect(got.steps.map((x: any) => [x.order, x.text])).toEqual([[1, "감자를 삶아 으깨요."], [2, "식혀서 줘요."]]);
   });
   it("익히는 말이 함께 있는 문장은 지우지 않고 다시 만들게 한다", async () => {
-    for (const t of ["소고기와 간장을 볶아요.", "간장을 넣고 10분 끓여요.", "고기에 소금을 뿌려요."]) {
+    for (const t of ["소고기와 간장을 볶아요.", "간장을 넣고 10분 끓여요.", "고기에 소금을 뿌려요.", "속까지 하얗게 될 때까지 충분히 가열하고 소금을 살짝 뿌려요.", "가시를 하나도 남기지 않고 발라낸 뒤 간장을 살짝 발라요.", "한입 크기로 아주 작게 자른 뒤 소금을 뿌려요."]) {
       const calls = stubFetch([steps(recipe("소고기죽", ["불린 쌀", "한우 안심"]), t)]);
       expect([t, (await post("/recipe", { dish: "소고기죽", servings: 1, baby })).status]).toEqual([t, 422]);
       expect(calls).toHaveLength(2);

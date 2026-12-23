@@ -60,7 +60,7 @@ function cleanNotes(r: RecipeDraft, b: BabyContext): RecipeDraft {
  * "소금은 넣지 않아요"를 잘못 읽었어도, "마지막에 꿀을 둘러요"가 끼어들었어도 지우면 안전하고, 레시피는 그대로 쓸 수 있다.
  * 익히는 말이나 다른 음식 이름이 하나라도 있는 문장("소고기와 간장을 볶아요")은 지우면 고기를 익히는 순서까지 사라지므로, 두고 다시 만들게 한다
  */
-const COOKS = /익|끓|삶|데치|데쳐|볶|찌|쪄|찐|굽|구워|부치|부쳐|조리|졸|불을|불에|중불|약불|강불|센불|냄비|팬|오븐|전자레인지|분간|\d\s*분|고기|생선|채소|야채|해물|재료|육수|국물|으깨|갈아|다져|썰/u;
+const COOKS = /익|끓|삶|데치|데쳐|볶|찌|쪄|찐|굽|구워|부치|부쳐|조리|졸|불을|불에|중불|약불|강불|센불|냄비|팬|오븐|전자레인지|분간|\d\s*분|고기|생선|채소|야채|해물|재료|육수|국물|가열|데우|데운|데워|중탕|에어프라이|온도|핏기|가시|뼈|크기|자른|잘라|목에|질식|씻|알레르기|으깨|갈아|다져|썰/u;
 function dropLoose(r: RecipeDraft, b: BabyContext): RecipeDraft {
   const known = r.ingredients.map((i) => i.name);
   const words = known.flatMap((n) => n.split(/[^\p{L}]+/u)).filter(Boolean);
