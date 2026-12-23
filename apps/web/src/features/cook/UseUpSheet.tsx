@@ -1,3 +1,4 @@
+import { writeErrorMessage } from "../../lib/write";
 import { useMemo, useState } from "react";
 import { CircleAlert } from "lucide-react";
 import { formatAmount, planDeductions, roundQty, type IngredientMatch } from "@cook/shared";
@@ -81,7 +82,7 @@ export function UseUpSheet({ matches, servings, onClose, onApply, onSkip, recipe
 
   const run = async (kind: "apply" | "skip", fn: () => Promise<void>) => {
     setBusy(kind); setErr(null);
-    try { await fn(); onClose(); } catch (e) { setErr(e instanceof Error ? e.message : "저장하지 못했습니다"); setBusy(null); }
+    try { await fn(); onClose(); } catch (e) { setErr(writeErrorMessage(e)); setBusy(null); }
   };
 
   const meta = [recipeTitle, `${servings}인분`].filter(Boolean).join(" · ");

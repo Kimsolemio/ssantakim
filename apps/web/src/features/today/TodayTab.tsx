@@ -1,3 +1,4 @@
+import { writeErrorMessage } from "../../lib/write";
 import { Fragment, useEffect, useRef, useState } from "react";
 import type { MenuSuggestion } from "@cook/shared";
 import { Check, ChevronRight, Plus, RefreshCw, SlidersHorizontal } from "lucide-react";
@@ -82,7 +83,7 @@ export function TodayTab() {
     if (adding) return;
     setAdding(s.title);
     try { toast.show(await t.addMissing(s), { kind: "done" }); }
-    catch (e) { toast.show(`담지 못했어요: ${e instanceof Error ? e.message : String(e)}`, { kind: "error" }); }
+    catch (e) { toast.show(`담지 못했어요: ${writeErrorMessage(e)}`, { kind: "error" }); }
     finally { setAdding(null); }
   };
 

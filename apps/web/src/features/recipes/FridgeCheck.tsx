@@ -1,3 +1,4 @@
+import { writeErrorMessage } from "../../lib/write";
 import { useMemo, useState, type ReactNode } from "react";
 import { LoaderCircle, Refrigerator } from "lucide-react";
 import { formatAmount, scaleIngredients, matchIngredients, type IngredientMatch, type MatchStatus, type Recipe, type Unit } from "@cook/shared";
@@ -113,7 +114,7 @@ export function AddToShoppingSheet({ matches, onClose, onConfirm }: {
             try {
               await onConfirm(chosen.map(({ m, p }) => ({ name: m.ingredient.name, key: m.ingredient.key, qty: p.qty, unit: m.ingredient.unit })));
               onClose();
-            } catch (e) { setErr(e instanceof Error ? e.message : "담지 못했어요"); setBusy(false); }
+            } catch (e) { setErr(writeErrorMessage(e)); setBusy(false); }
           }}>{chosen.length}개 담기</Button>
       </>}>
       <p className="px-5 pb-2 text-caption text-ink-3">없거나 부족한 재료예요</p>
@@ -178,7 +179,7 @@ export function LinkSheet({ match, fridge, onClose, onLink, extra }: {
             <li key={f.id} className={`${rowLine} before:left-[72px]`}>
               <button type="button" onClick={async () => {
                 setErr(null);
-                try { await onLink(f); onClose(); } catch (e) { setErr(e instanceof Error ? e.message : "연결하지 못했어요"); }
+                try { await onLink(f); onClose(); } catch (e) { setErr(writeErrorMessage(e)); }
               }} className="flex min-h-14 w-full items-center gap-3 px-5 py-2 text-left transition-colors active:bg-surface-2">
                 <FoodThumb emoji={itemLook(f).emoji} />
                 <span className="min-w-0 flex-1">

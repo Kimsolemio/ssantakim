@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   provisionalKey, daysUntil, makeInviteCode, scaleQty, formatAmount, recipeDraftJsonSchema,
-  FridgeItem, Recipe, RecipeDraft,
+  Family, FridgeItem, Recipe, RecipeDraft,
 } from "../src";
 
 describe("keys", () => {
@@ -333,5 +333,14 @@ describe("meal plan shopping", () => {
     ]);
     expect(needs.find((n) => n.ingredient.key === "sugar")!.ingredient).toMatchObject({ unit: "큰술" }); // 1작은술 + 1큰술
     expect(needs.find((n) => n.ingredient.key === "milk")!.ingredient).toMatchObject({ qty: 300, unit: "ml" });
+  });
+});
+
+describe("가족 설정이 일부 깨져도", () => {
+  it("그 칸만 기본값으로 보고, 목록은 성한 것만 남긴다", () => {
+    const f = Family.parse({ name: "", inviteCode: "ABC234", members: ["a"], createdAt: "2026-10-09", profile: { spicyLevel: "아주매움", dislikes: ["땅콩", 3], staples: "x", defaultServings: -1, kidsFriendly: true } });
+    expect(f.name).toBe("우리 가족");
+    expect(f.profile).toMatchObject({ spicyLevel: "보통", dislikes: ["땅콩"], defaultServings: 2, kidsFriendly: true });
+    expect(f.profile.staples.length).toBeGreaterThan(0);
   });
 });

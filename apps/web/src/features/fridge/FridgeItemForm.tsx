@@ -1,3 +1,4 @@
+import { writeErrorMessage } from "../../lib/write";
 import { useId, useState, type FormEvent } from "react";
 import { ChevronDown, CircleAlert } from "lucide-react";
 import { Unit, StorageLocation, FoodCategory, CATEGORY_EMOJI, guessFood, addDays as addDaysTo, localDate } from "@cook/shared";
@@ -116,7 +117,7 @@ export function FridgeItemForm({ initial, title, emoji, onSubmit, onDelete, onUs
       });
       onClose();
     } catch (e) {
-      setErr(e instanceof Error ? e.message : "저장에 실패했습니다");
+      setErr(writeErrorMessage(e));
       setBusy(null);
     }
   };
@@ -126,14 +127,14 @@ export function FridgeItemForm({ initial, title, emoji, onSubmit, onDelete, onUs
     if (!onUsedUp) return;
     setBusy("usedUp"); setErr(null);
     try { await onUsedUp(false); onClose(); }
-    catch (e) { setErr(e instanceof Error ? e.message : "저장에 실패했습니다"); setBusy(null); }
+    catch (e) { setErr(writeErrorMessage(e)); setBusy(null); }
   };
 
   const remove = async () => {
     if (!onDelete || !confirm("잘못 넣은 품목인가요? 삭제할까요?")) return;
     setBusy("delete"); setErr(null);
     try { await onDelete(); onClose(); }
-    catch (e) { setErr(e instanceof Error ? e.message : "삭제하지 못했습니다"); setBusy(null); }
+    catch (e) { setErr(writeErrorMessage(e)); setBusy(null); }
   };
 
   const estimated = !!initial?.expiresEstimated && !!expiresAt && expiresAt === (initial.expiresAt ?? "");

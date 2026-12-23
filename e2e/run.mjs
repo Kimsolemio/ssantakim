@@ -399,6 +399,7 @@ await mom.locator('input[placeholder="재료"]:focus').fill("새우젓");
 await mom.screenshot({ path: `${shots}/22-editor-draft.png` });
 await mom.getByLabel("뒤로").click(); // "저장하지 않고 닫을까요?" → 확인
 await mom.getByTestId("pending-draft").getByText("새우볶음밥").waitFor();
+await mom.waitForTimeout(500); // 닫을 때 부른 history.back() 이 끝나기 전에 새로 고치면 브라우저가 새로 고침을 취소한다
 await mom.reload(); // 앱을 껐다 켜도 초안이 남는다
 await mom.getByTestId("pending-draft").getByText("이어서").click();
 assert.ok((await mom.getByPlaceholder("재료", { exact: true }).evaluateAll((es) => es.map((e) => e.value))).includes("새우젓"));
@@ -665,6 +666,7 @@ const MOCK = "http://127.0.0.1:8787";
 assert.equal((await (await fetch(`${MOCK}/__mock/stats`)).json()).videoUploads, 0, "Gemini가 없으면 영상을 올리지 않는다");
 // Gemini가 있으면: 영상을 통째로(소리까지) 보내고, 함께 붙여 넣은 글도 같이
 await fetch(`${MOCK}/__mock/gemini`, { method: "POST", body: JSON.stringify({ mode: "on" }) });
+await mom.waitForTimeout(500);
 await mom.reload(); // 서버 설정을 다시 묻게
 await mom.getByRole("button", { name: "레시피 추가" }).click();
 await mom.getByTestId("open-import").click();

@@ -1,3 +1,4 @@
+import { writeErrorMessage } from "../../lib/write";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Camera, ChevronDown, ChevronRight, Images, LoaderCircle, ScanLine, X } from "lucide-react";
 import { StorageLocation, Unit, addDays, daysUntil, formatAmount, localDate, provisionalKey, sameFood, type ReceiptScan, type ReceiptItem } from "@cook/shared";
@@ -172,7 +173,7 @@ export function ReceiptImport({ onClose, onConfirm, existing = [], initialMode =
       clearPending(pendingName);
     } catch (e) {
       if (scan) savePending<PendingReceipt>(pendingName, { scan, cands, mode });
-      setErr(e instanceof Error ? e.message : "저장하지 못했습니다");
+      setErr(writeErrorMessage(e));
       setSaving(false);
     }
   };

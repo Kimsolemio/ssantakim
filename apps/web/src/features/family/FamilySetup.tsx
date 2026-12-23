@@ -1,3 +1,4 @@
+import { writeErrorMessage } from "../../lib/write";
 import { useState } from "react";
 import { ChevronLeft } from "lucide-react";
 import { useFamily } from "../../lib/family";
@@ -17,7 +18,7 @@ export function FamilySetup() {
 
   const run = async (fn: () => Promise<void>) => {
     setBusy(true); setErr(null);
-    try { await fn(); } catch (e) { setErr(e instanceof Error ? e.message : String(e)); } finally { setBusy(false); }
+    try { await fn(); } catch (e) { setErr(writeErrorMessage(e)); } finally { setBusy(false); }
   };
   const back = () => { setMode("pick"); setValue(""); setErr(null); };
 

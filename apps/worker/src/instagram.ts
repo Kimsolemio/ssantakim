@@ -247,7 +247,7 @@ export async function fetchInstagramVideo(src: string, f: typeof fetch, max = MA
     const cap = new TransformStream<Uint8Array, Uint8Array>({
       transform(chunk, ctl) {
         seen += chunk.byteLength;
-        if (seen > max || Date.now() > until) { clearTimeout(timer); ctl.error(new Error("영상이 너무 커요")); }
+        if (seen > max || Date.now() > until) { clearTimeout(timer); ctl.error(new Error(seen > max ? "영상이 너무 커요" : "영상을 받는 데 너무 오래 걸려요")); }
         else { wait(STALL_MS); ctl.enqueue(chunk); }
       },
       flush() { clearTimeout(timer); },
