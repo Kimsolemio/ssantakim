@@ -311,7 +311,9 @@ export function AddToPlanSheet({ recipe, recipeId, servings: initialServings, on
   const today = useDay();
   // 오늘부터 8일 (일요일에도 다음 주 일요일까지 고를 수 있게)
   const days = Array.from({ length: 8 }, (_, i) => addDays(today, i));
-  const [date, setDate] = useState(today);
+  const [picked, setDate] = useState(today);
+  // 시트를 켜 둔 채 자정을 넘기면 어제가 골라져 있지 않게
+  const date = picked < today ? today : picked;
   const [slot, setSlot] = useState<MealSlot>("저녁");
   const [servings, setServings] = useState(() => Math.min(20, Math.max(1, Math.round(initialServings))));
   const [busy, setBusy] = useState(false);

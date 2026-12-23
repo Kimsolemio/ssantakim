@@ -5,6 +5,8 @@ export const ttsSupported = typeof window !== "undefined" && "speechSynthesis" i
 const squash = (s: string) => s.replace(/[^\p{L}\p{N}]/gu, "");
 /** 지금 앱이 소리 내어 읽는 글 (마이크가 이 소리를 명령으로 듣지 않게) */
 let reading = "";
+/** 몇 번째 읽기인가: 같은 글을 다시 읽을 때, 앞서 끊긴 읽기가 "다 읽음"으로 지우지 않게 */
+let turn = 0;
 
 /** 현재 단계 읽어주기 (기기 내장 TTS, ko-KR) */
 export function useSpeak() {
@@ -16,10 +18,10 @@ export function useSpeak() {
     u.lang = "ko-KR"; u.rate = 1;
     const ko = window.speechSynthesis.getVoices().find((v) => v.lang.startsWith("ko"));
     if (ko) u.voice = ko;
-    const own = squash(text);
+    const own = ++turn;
     // 다 읽은 뒤에도 인식 결과는 조금 늦게 온다
-    const over = () => { setTimeout(() => { if (reading === own) reading = ""; }, 1200); };
-    reading = own;
+    const over = () => { setTimeout(() => { if (turn === own) reading = ""; }, 1200); };
+    reading = squash(text);
     u.onend = over; u.onerror = over;
     window.speechSynthesis.speak(u);
   }, []);
@@ -49,9 +51,9 @@ export type VoiceCommand = "next" | "prev" | "timer" | "repeat";
 export function voiceCommand(heard: string, spoken = ""): VoiceCommand | null {
   const t = squash(heard);
   if (!t || t.length > 9 || (spoken && spoken.includes(t))) return null;
-  const s = t.replace(/^(?:자|음|어|이제|그럼|셰프)/, "");
+  const s = t.replace(/^(?:자|음|어|이제|그럼|셰프|네|응|오케이|좋아|그(?=다음))+/, "").replace(/^\d+분(?=타이머)/, "");
   if (/^(?:다음(?!날|주|달|에|번에)|넥스트)/.test(s)) return "next";
-  if (/^(?:이전(?!에)|뒤로|앞단계)/.test(s)) return "prev";
+  if (/^(?:이전(?!에)|뒤로|앞단계|전단계)/.test(s)) return "prev";
   if (/^(?:타이머|시작)/.test(s)) return "timer";
   if (/^(?:다시(?!마|다)|반복|한번더)/.test(s)) return "repeat";
   return null;

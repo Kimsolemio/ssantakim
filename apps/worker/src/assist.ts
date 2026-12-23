@@ -10,7 +10,7 @@ import {
   ADAPT_SYSTEM_PROMPT, ASK_SYSTEM_PROMPT, BABY_ASK_RULES, babyRules, SUBSTITUTE_SYSTEM_PROMPT,
   buildAdaptUserMessage, buildAskUserMessage, buildSubstituteUserMessage,
 } from "./prompts";
-import { babyAnswer, babySubstitutes, babySummary, babyUsable, withBabyCheck } from "./baby";
+import { babyAnswer, babyFollowups, babySubstitutes, babySummary, babyUsable, withBabyCheck } from "./baby";
 import { parseAiJson } from "./recipe";
 
 const ASK_SCHEMA = askResultJsonSchema();
@@ -30,7 +30,7 @@ export async function askChef(ai: AiProvider, input: Omit<Parameters<typeof buil
     cache: true,
   });
   const r = parseAiJson(out.text, AskResult);
-  return { answer: input.baby ? babyAnswer(r.answer, input.baby) : r.answer, followups: r.followups.slice(0, 3), provider: ai.name, model: out.model, usage: out.usage };
+  return { answer: input.baby ? babyAnswer(r.answer, input.baby) : r.answer, followups: (input.baby ? babyFollowups(r.followups, input.baby) : r.followups).slice(0, 3), provider: ai.name, model: out.model, usage: out.usage };
 }
 
 type AdaptInput = { recipe: unknown; instruction: string; servings: number; fridge: string[]; profile?: FamilyProfile | null; baby?: BabyContext | null };

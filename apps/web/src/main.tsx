@@ -6,6 +6,7 @@ import App from "./App";
 import "pretendard/dist/web/variable/pretendardvariable-dynamic-subset.css";
 import "./index.css";
 import { captureShareFromLocation } from "./lib/share";
+import { suggesting } from "./features/today/suggestStore";
 
 captureShareFromLocation();
 
@@ -14,13 +15,16 @@ if (import.meta.env.VITE_DEMO === "1") window.confirm = () => true;
 
 /** 지금 새로 고치면 잃는 것이 있는가: 요리 중(타이머), 열어 둔 화면·시트, 쓰던 글, 돌고 있는 AI */
 const inUse = () =>
-  !!document.querySelector("[data-cooking],[data-sheet],[data-fullscreen],[data-ai-busy]")
+  suggesting() || !!document.querySelector("[data-cooking],[data-sheet],[data-fullscreen],[data-ai-busy]")
   || [...document.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input:not([type=checkbox]):not([type=radio]):not([type=file]),textarea")].some((el) => el === document.activeElement || el.value.trim() !== "");
-/** 새 버전이 준비됐다: 쓰는 중이면 기다렸다가, 손을 뗐을 때 새로 고친다 */
+/** 새 버전이 준비됐다: 쓰는 중이면, 앱을 내려놓았을 때(화면에 안 보일 때) 새로 고친다. 보고 있는 화면이 갑자기 바뀌지 않게 */
 let waiting: ReturnType<typeof setInterval> | undefined;
 function reloadWhenIdle() {
   if (!inUse()) { location.reload(); return; }
-  waiting ??= setInterval(() => { if (!inUse()) { clearInterval(waiting); location.reload(); } }, 3000);
+  if (waiting) return;
+  const tryNow = () => { if (document.visibilityState === "hidden" && !inUse()) { clearInterval(waiting); location.reload(); } };
+  waiting = setInterval(tryNow, 3000);
+  document.addEventListener("visibilitychange", tryNow);
 }
 
 // 홈 화면 앱은 다시 열어도 새로 고침되지 않을 때가 많아, 10분 넘게 떠나 있다가 돌아오면 새 버전을 확인한다.

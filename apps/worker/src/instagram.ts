@@ -225,6 +225,8 @@ export async function recallInstagramVideo(kv: Kv, code: string, now = Date.now(
 export const MAX_VIDEO = 40_000_000;
 /** 받는 중에 이만큼 한 조각도 오가지 않으면 끊는다 */
 const STALL_MS = 30_000;
+/** 멈추지 않아도 이보다 오래 받지는 않는다 */
+const TOTAL_MS = 10 * 60_000;
 /** 영상 파일 받기: 인스타 CDN에서 확인한 주소만, 상한을 넘으면 끊는다. 실패하면 null */
 export async function fetchInstagramVideo(src: string, f: typeof fetch, max = MAX_VIDEO): Promise<{ body: ReadableStream<Uint8Array>; type: string; length: number | null } | null> {
   if (!safeMedia(src)) return null;
@@ -232,6 +234,7 @@ export async function fetchInstagramVideo(src: string, f: typeof fetch, max = MA
   const ac = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const wait = (ms: number) => { clearTimeout(timer); timer = setTimeout(() => ac.abort(), ms); };
+  const until = Date.now() + TOTAL_MS;
   wait(20_000);
   try {
     const r = await f(src, { headers: { "User-Agent": UA }, redirect: "manual", signal: ac.signal });
@@ -244,7 +247,7 @@ export async function fetchInstagramVideo(src: string, f: typeof fetch, max = MA
     const cap = new TransformStream<Uint8Array, Uint8Array>({
       transform(chunk, ctl) {
         seen += chunk.byteLength;
-        if (seen > max) { clearTimeout(timer); ctl.error(new Error("영상이 너무 커요")); }
+        if (seen > max || Date.now() > until) { clearTimeout(timer); ctl.error(new Error("영상이 너무 커요")); }
         else { wait(STALL_MS); ctl.enqueue(chunk); }
       },
       flush() { clearTimeout(timer); },

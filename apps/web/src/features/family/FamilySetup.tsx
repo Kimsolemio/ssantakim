@@ -35,7 +35,7 @@ export function FamilySetup() {
         {mode === "create" && (
           <form onSubmit={(e) => { e.preventDefault(); void run(() => createFamily(value)); }} className="flex flex-col gap-4">
             <h1 className="text-title1 text-ink">가족 이름</h1>
-            <TextField big onCanvas aria-label="가족 이름" placeholder="가족 이름 (예: 김씨네)" value={value} onChange={(e) => setValue(e.target.value)} autoFocus />
+            <TextField big onCanvas aria-label="가족 이름" placeholder="가족 이름 (예: 김씨네)" maxLength={40} value={value} onChange={(e) => setValue(e.target.value)} autoFocus />
             <Button type="submit" block loading={busy} disabled={!value.trim()}>만들기</Button>
           </form>
         )}

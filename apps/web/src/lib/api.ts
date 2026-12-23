@@ -37,7 +37,7 @@ function withoutBaby(body: unknown): unknown {
 /** 답이 오다가 끊기면(본문 없음) 빈 답을 성공으로 넘기지 않는다 */
 function whole<T>(data: unknown, signal?: AbortSignal): T {
   if (data != null) return data as T;
-  throw new ApiError(signal?.aborted ? "취소되었습니다" : "답을 끝까지 받지 못했어요. 한 번 더 해 주세요", 0);
+  throw new ApiError(signal?.aborted ? "취소되었습니다" : "답을 끝까지 받지 못했어요. 한 번 더 해 주세요", 0, "cut_off");
 }
 
 /** Worker 호출. Firebase ID 토큰을 Authorization 헤더로 보낸다. */

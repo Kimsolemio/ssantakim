@@ -28,5 +28,7 @@ export function writeErrorMessage(e: unknown): string {
   if (code === "not-found") return "다른 가족이 먼저 지운 항목이 있어요. 화면을 확인해 주세요";
   if (code === "permission-denied") return "이 가족 데이터에 쓸 권한이 없어요. 다시 로그인해 주세요";
   if (code === "unavailable") return "인터넷이 끊겼어요. 연결되면 다시 시도해 주세요";
+  // 형식 검사(zod) 오류는 글자가 JSON 이라 그대로 보이지 않는다
+  if ((e as { name?: string })?.name === "ZodError" || (e as { name?: string })?.name === "$ZodError") return "이름이나 양을 다시 확인해 주세요";
   return e instanceof Error ? e.message : String(e);
 }

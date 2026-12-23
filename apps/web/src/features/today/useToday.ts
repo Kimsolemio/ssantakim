@@ -56,7 +56,7 @@ export function useToday() {
     }
     return m;
   }, [withDays]);
-  const fits = useMemo(() => rankRecipesByFridge(recipes, fridge, { staples }).slice(0, 5), [recipes, fridge, staples]);
+  const fits = useMemo(() => rankRecipesByFridge(recipes, fridge, { staples }).slice(0, 5), [recipes, fridge, staples, day]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const toggleMustUse = (name: string) => update({ mustUse: inputs.mustUse.includes(name) ? inputs.mustUse.filter((x) => x !== name) : [...inputs.mustUse, name].slice(0, 10) });
   const toggleMood = (m: string) => update({ moods: inputs.moods.includes(m) ? inputs.moods.filter((x) => x !== m) : [...inputs.moods, m] });

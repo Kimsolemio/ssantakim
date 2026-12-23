@@ -22,6 +22,9 @@ export function useSuggestRun(): Run {
   return useSyncExternalStore((l) => { listeners.add(l); return () => listeners.delete(l); }, () => run);
 }
 
+/** 다른 탭에 있어도 추천을 받는 중인가 (새 버전으로 바꾸지 않게) */
+export const suggesting = () => run.busy;
+
 export const savedName = (familyId: string) => `today:${familyId}`;
 export const loadSaved = (familyId: string) => loadPending<Saved>(savedName(familyId));
 export function writeSaved(familyId: string, s: Saved) { savePending(savedName(familyId), s); emit({}); }

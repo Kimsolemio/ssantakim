@@ -153,3 +153,14 @@ test('email entries cannot ride along with joining or creating, and must match e
   await assertFails(c.commit());
   await assertFails(updateDoc(doc(dbAs('owner','owner@example.com'),'families','a'), {'memberEmails.owner':'Owner@Example.com'}));
 });
+
+test('a member cannot leave the family with a name or profile the app cannot read', async () => {
+  const f = doc(db('owner'), 'families/a');
+  await assertSucceeds(updateDoc(f, {name: '가'.repeat(200)}));
+  await assertSucceeds(updateDoc(f, {'profile.spicyLevel': '보통'}));
+  for (const bad of [{name: ''}, {name: 3}, {name: 'x'.repeat(201)}, {name: deleteField()}, {profile: 'x'}, {profile: deleteField()}]) await assertFails(updateDoc(f, bad));
+});
+test('a family whose old name is too long can still save its settings', async () => {
+  await env.withSecurityRulesDisabled((c) => updateDoc(doc(c.firestore(), 'families/a'), {name: 'x'.repeat(300)}));
+  await assertSucceeds(updateDoc(doc(db('owner'), 'families/a'), {'profile.spicyLevel': '보통'}));
+});

@@ -6,7 +6,7 @@ import {
   blockUnknown, checkBabyFood, checkBabyIngredients, reviewBabyRecipe, scanBabyText,
   type BabyContext, type BabyHit, type MenuSuggestion, type RecipeDraft, type SubstituteResult,
 } from "@cook/shared";
-import { billedError } from "./ai";
+import { billedError, GenerationError } from "./ai";
 
 const show = (h: BabyHit) => `${h.word}(${h.verdict.label})`;
 
@@ -20,9 +20,9 @@ export function babySafeSuggestions(list: MenuSuggestion[], b: BabyContext): { l
   const keep = list.filter((s) => {
     const names = [...s.uses, ...s.missing];
     const c = checkBabyIngredients(names.map((name) => ({ name })), b);
-    if (c.blockers.length || c.unknown.length || c.limit.length) return false;
+    if (c.blockers.length || c.unknown.length || (b.months < 24 && c.limit.length)) return false;
     // 요리 이름·이유에 안 되는 재료가 드러난 것 (예: "꿀 고구마 무스", "두부간장조림", "꿀을 살짝 넣으면 잘 먹어요")
-    if (scanBabyText(s.title, b, { known: names, title: true }).length || scanBabyText(s.reason, b, { known: names }).length) return false;
+    if (serious(scanBabyText(s.title, b, { known: names, title: true }), b).length || badText(s.reason, b, names)) return false;
     // 처음 시작할 때(먹어 본 재료 없음)는 쌀과 한 가지까지
     return c.fresh.length <= (b.ok.length ? 1 : 2);
   });
@@ -36,9 +36,9 @@ export function babyProblems(r: Pick<RecipeDraft, "ingredients"> & Partial<Pick<
   return [...v.bad.map(show), ...(b.months < 24 ? v.caution.map(show) : []), ...v.unknown.filter((n) => blockUnknown(n, b)).map((n) => `${n}(이유식 표에 없는 재료)`)];
 }
 
-/** 어른 몫 이야기는 그대로 둔다 ("덜어 낸 뒤 어른 것은 간장으로 간해요") */
-const ADULT = /어른\s*(?:것|몫|용|은|요리|음식|국|접시|입맛)/;
-const badText = (text: string, b: BabyContext, known: string[]) => text.split(/(?<=[.!?。])\s+|\n+/).some((s) => !ADULT.test(s) && scanBabyText(s, b, { known }).length > 0);
+/** 두 돌이 지나면 간은 "되도록 적게"일 뿐이라 막지 않는다 */
+const serious = (hits: BabyHit[], b: BabyContext) => hits.filter((h) => h.verdict.status !== "limit" || b.months < 24);
+const badText = (text: string, b: BabyContext, known: string[] = []) => serious(scanBabyText(text, b, { known }), b).length > 0;
 
 /** 레시피는 괜찮은데 팁·재료 메모에만 안 되는 재료가 나오면 그 줄만 지운다 */
 function cleanNotes(r: RecipeDraft, b: BabyContext): RecipeDraft {
@@ -51,7 +51,7 @@ function cleanNotes(r: RecipeDraft, b: BabyContext): RecipeDraft {
   return {
     ...r,
     tips: [...check, ...r.tips.filter((t) => !badText(t, b, known))].slice(0, 10),
-    ingredients: r.ingredients.map((i) => (i.note && scanBabyText(i.note, b, { known }).length ? { ...i, note: undefined } : i)),
+    ingredients: r.ingredients.map((i) => (i.note && badText(i.note, b, known) ? { ...i, note: undefined } : i)),
   };
 }
 
@@ -61,7 +61,9 @@ export async function withBabyCheck<T extends { recipe: RecipeDraft }>(b: BabyCo
   const first = await make(null);
   const p = babyProblems(first.recipe, b);
   if (!p.length) return done(first);
-  const second = await make(`앞서 만든 레시피에 ${b.months}개월 아기에게 안 되는 재료가 있었습니다: ${p.join(", ")}. 그 재료를 재료 목록과 만드는 법, 제목에서 모두 빼고, "쓸 수 있는 재료"만으로 다시 만들어 주세요.`);
+  // 첫 번은 이미 요금이 나갔다: 두 번째를 못 불러도 사용량을 돌려주지 않는다
+  const second = await make(`앞서 만든 레시피에 ${b.months}개월 아기에게 안 되는 재료가 있었습니다: ${p.join(", ")}. 그 재료를 재료 목록과 만드는 법, 제목에서 모두 빼고, "쓸 수 있는 재료"만으로 다시 만들어 주세요.`)
+    .catch((e) => { if (e instanceof GenerationError) e.billed = true; throw e; });
   const q = babyProblems(second.recipe, b);
   if (q.length) throw billedError(`${b.months}개월에 안 맞는 재료(${q.join(", ")})가 계속 들어가서 보여 드리지 않았어요. 다른 메뉴로 해 주세요`, 422);
   return done(second);
@@ -77,7 +79,7 @@ export function babySummary(summary: string, b: BabyContext, known: string[]): s
  * 119 안내가 있으면 그것이 먼저 보이게 뒤에 붙인다
  */
 export function babyAnswer(answer: string, b: BabyContext): string {
-  const hits = scanBabyText(answer, b);
+  const hits = serious(scanBabyText(answer, b), b);
   if (!hits.length) return answer;
   const honey = hits.some((h) => h.verdict.food?.id === "honey");
   const warn = `**${b.months}개월 아기에게 안 되는 재료가 나왔어요: ${hits.map(show).join(", ")}.** ${honey ? "꿀은 익혀도 돌 전에는 절대 먹이지 않아요. " : ""}답과 달라도 앱의 이유식 표를 따라 주세요.`;
@@ -86,5 +88,8 @@ export function babyAnswer(answer: string, b: BabyContext): string {
 
 /** 대체 재료: 지금 먹일 수 있다고 확인된 것만 남긴다 */
 export function babySubstitutes(items: SubstituteResult["items"], b: BabyContext): SubstituteResult["items"] {
-  return items.map((it) => ({ ...it, options: it.options.filter((o) => ["ok", "new"].includes(checkBabyFood(o.name, b).status) && scanBabyText(o.how, b, { known: [o.name] }).length === 0) }));
+  return items.map((it) => ({ ...it, options: it.options.filter((o) => ["ok", "new"].includes(checkBabyFood(o.name, b).status) && !badText(o.how, b, [o.name])) }));
 }
+
+/** 이어서 물어볼 말: "조청은 넣어도 되죠?"처럼 안 되는 재료를 권하는 것은 뺀다 */
+export const babyFollowups = (list: string[], b: BabyContext): string[] => list.filter((q) => !badText(q, b));

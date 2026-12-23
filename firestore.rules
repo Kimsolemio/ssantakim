@@ -27,6 +27,8 @@ service cloud.firestore {
       return validInvite(familyId, proof.code);
     }
 
+    function validName(name) { return name is string && name.size() > 0 && name.size() <= 200; }
+
     match /users/{uid} {
       // This is a UI pointer, never a source of membership authorization.
       allow read, write: if signedIn() && request.auth.uid == uid;
@@ -47,13 +49,15 @@ service cloud.firestore {
         && request.resource.data.keys().hasAll(['name', 'inviteCode', 'members', 'createdAt', 'profile'])
         && request.resource.data.keys().hasOnly(['name', 'inviteCode', 'members', 'createdAt', 'profile'])
         && request.resource.data.members == [request.auth.uid]
+        && validName(request.resource.data.name)
+        && request.resource.data.profile is map
         && request.resource.data.inviteCode is string
         && getAfter(/databases/$(database)/documents/invites/$(request.resource.data.inviteCode)).data.familyId == familyId;
       allow update: if signedIn() && (
         (isMember(familyId)
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'profile'])
-          // 모양이 깨진 값은 가족 모두의 앱을 못 열게 만든다
-          && request.resource.data.name is string && request.resource.data.name.size() <= 200
+          // 모양이 깨진 값은 가족 모두의 앱을 못 열게 만든다 (예전 값은 고치지 않는 한 그대로 둔다)
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['name']) || validName(request.resource.data.name))
           && request.resource.data.profile is map)
         || (isMember(familyId)
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberEmails'])

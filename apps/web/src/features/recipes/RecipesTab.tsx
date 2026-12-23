@@ -266,12 +266,16 @@ export function RecipesTab() {
             const id = editing.id;
             // 바뀐 칸만 보낸다: 그사이 다른 가족이 즐겨찾기·폴더·요리 기록을 바꿨어도 덮지 않게
             const patch = Object.fromEntries(Object.entries(d).filter(([k, v]) => JSON.stringify(v) !== JSON.stringify((editing as Record<string, unknown>)[k])));
-            try { if (Object.keys(patch).length) await updateRecipe(familyId, id, patch); }
-            catch (e) {
+            try {
+              // 이미 지워진 것이 보이면 보내 보지 않는다 (끊긴 동안에는 서버가 거절하는 것을 기다릴 수 없다)
+              if (!recipes.some((r) => r.id === id)) throw Object.assign(new Error("다른 가족이 이 레시피를 지웠어요"), { code: "not-found" });
+              if (Object.keys(patch).length) await updateRecipe(familyId, id, patch);
+            } catch (e) {
               // 고치는 사이 다른 가족이 지웠다: 고친 내용을 잃지 않게 새 레시피로 남길 수 있다
               if ((e as { code?: string })?.code !== "not-found" || !window.confirm("다른 가족이 이 레시피를 지웠어요. 고친 내용을 새 레시피로 저장할까요?")) throw e;
               const fresh = await createRecipe(familyId, user.uid, d, editing.folderId ?? null);
               setEditing(null); setOpenId(fresh);
+              void fixRecipeKeysInBackground(familyId, fresh, d);
               return;
             }
             setEditing(null);

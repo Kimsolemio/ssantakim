@@ -194,7 +194,7 @@ export function ImportSheet({ initial, onClose, onResult, onMakeWithAi }: Props)
       return await uploadWorker<ImportResponse>("/import/video", file, { text: text.trim().slice(0, VIDEO_TEXT_MAX), url: url.trim().slice(0, 2000) }, ctl.signal);
     } catch (e) {
       if (ctl.signal.aborted || !alive.current) return null;
-      const stop = e instanceof ApiError && (e.code === "offline" || e.status === 401 || (e.status === 429 && OUR_LIMITS.has(e.code ?? "")));
+      const stop = e instanceof ApiError && (e.code === "offline" || e.code === "cut_off" || e.status === 401 || (e.status === 429 && OUR_LIMITS.has(e.code ?? "")));
       if (stop) { setErr(e.message); return null; }
       if (e instanceof ApiError && e.code === "no_video_ai") noVideoAi();
       next = true;

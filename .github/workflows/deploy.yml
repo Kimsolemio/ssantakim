@@ -119,6 +119,18 @@ jobs:
             echo "::error title=Firebase 올리기 실패::권한 오류(403)면 https://console.cloud.google.com/iam-admin/iam?project=$PROJECT 에서 firebase-adminsdk-… 서비스 계정 줄의 연필 → 다른 역할 추가 → 'Firebase Admin'(Firebase 관리자) → 저장한 뒤 Re-run 하세요"
             exit 1
           }
+      - name: 앱 주소 점검 (첫 화면·공유 주소는 열리고, 없는 파일은 없다고 답하는지)
+        if: steps.check.outputs.web == '1'
+        timeout-minutes: 2
+        env:
+          PROJECT: ${{ steps.cfg.outputs.project_id }}
+        run: |
+          at() { curl -s -o /dev/null --retry 3 -w '%{http_code} %{content_type} %header{cache-control}' "https://$PROJECT.web.app$1"; }
+          home=$(at /); share=$(at '/share?url=a'); none=$(at /assets/no-such-file.js)
+          echo "/ → $home"; echo "/share → $share"; echo "없는 파일 → $none"
+          case "$home" in 200\ text/html*no-cache*) ;; *) echo "::error title=첫 화면이 이상해요::$home"; exit 1;; esac
+          case "$share" in 200\ text/html*) ;; *) echo "::error title=공유 주소가 안 열려요::$share"; exit 1;; esac
+          case "$none" in 404*) ;; *) echo "::error title=없는 파일이 첫 화면으로 답해요::$none"; exit 1;; esac
       - name: 주소 알리기
         if: steps.check.outputs.web == '1'
         env:

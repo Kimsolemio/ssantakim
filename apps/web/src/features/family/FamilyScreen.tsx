@@ -26,12 +26,13 @@ export function TabHeader({ title, right }: { title: string; right?: ReactNode }
 }
 
 export function FamilyButton() {
-  const { family } = useFamily();
+  const { family, familyId } = useFamily();
   const [open, setOpen] = useState(false);
-  if (!family) return null;
+  // 가족 정보를 못 읽어도 단추는 둔다 (로그아웃할 수 있게)
+  if (!familyId) return null;
   return (
     <>
-      <FamilyAvatar name={family.name} onClick={() => setOpen(true)} />
+      <FamilyAvatar name={family?.name ?? "가족"} onClick={() => setOpen(true)} />
       {open && <FamilyScreen onClose={() => setOpen(false)} />}
     </>
   );

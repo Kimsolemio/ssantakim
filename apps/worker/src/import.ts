@@ -161,7 +161,8 @@ export async function importFromUrl(env: ImportEnv, rawUrl: string, f: typeof fe
         if (!first) {
           return {
             result: { hasRecipe: false, reason: `영상을 분석하지 못했어요${e instanceof GenerationError ? ` (${e.message})` : ""}`, dishName: info.title, recipe: null },
-            via: "youtube_video", provider: "gemini", model: "",
+            // model 이 비면 하루 사용량을 돌려준다: AI가 답하다 잘렸거나 거절한 것은 쓴 것이다
+            via: "youtube_video", provider: "gemini", model: e instanceof GenerationError && e.billed ? "gemini" : "",
           };
         }
       }

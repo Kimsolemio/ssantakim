@@ -154,20 +154,21 @@ export const NormalizedNames = z.object({
 export type NormalizedNames = z.infer<typeof NormalizedNames>;
 
 export const FamilyProfile = z.object({
-  members: z.number().int().positive().default(2),
-  spicyLevel: z.enum(["순한맛", "보통", "매운맛"]).default("보통"),
-  dislikes: z.array(z.string()).default([]),
-  kidsFriendly: z.boolean().default(false),
-  defaultServings: z.number().positive().default(2),
+  // 한 칸이 깨져도 그 칸만 기본값으로 본다: 한 사람이 잘못 적은 값 때문에 가족 모두의 앱이 안 열리지 않게
+  members: z.number().int().positive().catch(2).default(2),
+  spicyLevel: z.enum(["순한맛", "보통", "매운맛"]).catch("보통").default("보통"),
+  dislikes: z.array(z.string()).catch([]).default([]),
+  kidsFriendly: z.boolean().catch(false).default(false),
+  defaultServings: z.number().positive().catch(2).default(2),
   /** 늘 집에 있는 양념. 냉장고에 등록하지 않아도 "있음"으로 보고 장보기에 넣지 않는다 */
-  staples: z.array(z.string()).default(() => [...DEFAULT_STAPLES]),
+  staples: z.array(z.string()).catch(() => [...DEFAULT_STAPLES]).default(() => [...DEFAULT_STAPLES]),
   /** 이유식 세팅 (아기 월령·알레르기·먹어 본 재료). 값이 깨져 있어도 가족 전체가 안 열리는 일은 없게 */
   baby: BabyProfile.nullable().optional().catch(null),
 });
 export type FamilyProfile = z.infer<typeof FamilyProfile>;
 
 export const Family = z.object({
-  name: z.string().min(1),
+  name: z.string().min(1).catch("우리 가족"),
   inviteCode: z.string().length(6),
   members: z.array(z.string()).min(1),
   createdAt: z.string(),

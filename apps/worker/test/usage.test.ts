@@ -2,6 +2,8 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import handler, { type Env } from "../src/index";
 import { refundUsage } from "../src/guard";
 import { trendingRecipes } from "../src/trending";
+import { fetchInstagramVideo } from "../src/instagram";
+import { geminiUploadVideo } from "../src/ai/gemini";
 import { makeSigner, PROJECT, SAMPLE_RECIPE, jsonResponse, claudeMessage } from "./helpers";
 
 /** 하루 사용량: AI가 일을 했으면 세고, 하지 않았으면 돌려준다. 그리고 실패했을 때 보여 주는 말 */
@@ -73,11 +75,52 @@ describe("하루 사용량", () => {
     await refundUsage({ USAGE } as any, "a", 2, Date.parse("2026-12-23T23:59:50+09:00"), 1);
     expect(Object.fromEntries(m)).toEqual({ "u:2026-12-23:a": "1", "t:2026-12-23": "7" });
   });
+  it("자정을 넘겨 실패해도 센 날에서 뺀다", async () => {
+    const night = Date.parse("2026-12-23T23:59:58+09:00");
+    vi.useFakeTimers({ toFake: ["Date"], now: night });
+    const u = kv();
+    stub([{ match: isClaude, reply: () => { vi.setSystemTime(Date.parse("2026-12-24T00:00:05+09:00")); return jsonResponse({ type: "error", error: { type: "overloaded_error", message: "busy" } }, 529); } }]);
+    const day = token;
+    token = await signer.token({ iat: night / 1000 - 10, auth_time: night / 1000 - 10, exp: night / 1000 + 3600 });
+    const { status } = await send("/recipe", { dish: "파스타", servings: 2 }, { ...env, USAGE: u.USAGE });
+    token = day;
+    expect(status).toBeGreaterThanOrEqual(500);
+    const mine = [...u.m].filter(([k]) => k.startsWith("u:"));
+    expect(mine).toHaveLength(1);
+    expect(mine[0][0]).toContain("2026-12-23");
+    expect(mine[0][1]).toBe("0");
+  });
+  it("이유식을 다시 만들다 AI가 붐벼도, 첫 번에 쓴 것은 센 채로 둔다", async () => {
+    const u = kv();
+    let n = 0;
+    stub([{ match: isClaude, reply: () => (n++ === 0 ? jsonResponse(claudeMessage(JSON.stringify({ ...SAMPLE_RECIPE, title: "꿀죽", ingredients: [{ ...SAMPLE_RECIPE.ingredients[0], name: "꿀", key: "꿀" }] })))
+      : jsonResponse({ type: "error", error: { type: "overloaded_error", message: "busy" } }, 529)) }]);
+    const r = await send("/recipe", { dish: "죽", servings: 1, baby: { months: 8 } }, { ...env, USAGE: u.USAGE });
+    expect(r.status).toBeGreaterThanOrEqual(500);
+    expect(n).toBeGreaterThan(1);
+    expect(Number(u.mine())).toBeGreaterThan(0);
+  });
+  it("유튜브 영상을 AI가 읽다가 잘렸으면 센 채로 둔다", async () => {
+    const u = kv();
+    stub([yt, { match: gemini("main"), reply: () => jsonResponse({ candidates: [{ content: { parts: [{ text: "{" }] }, finishReason: "MAX_TOKENS" }] }) }]);
+    await send("/import/url", { url: "https://youtu.be/dQw4w9WgXcQ" }, { ...env, USAGE: u.USAGE, GEMINI_API_KEY: "g", GEMINI_MODEL: "main" });
+    expect(Number(u.mine())).toBeGreaterThan(0);
+  });
   it("요청이 끝날 때까지 뒷정리를 붙잡아 둔다", async () => {
-    stub([{ match: isClaude, reply: () => jsonResponse(claudeMessage(JSON.stringify(SAMPLE_RECIPE))) }]);
+    let answer!: (r: Response) => void;
+    let asked!: () => void;
+    const started = new Promise<void>((r) => { asked = r; });
+    stub([{ match: isClaude, reply: () => { asked(); return new Promise<Response>((r) => { answer = r; }); } }]);
     const held: Promise<unknown>[] = [];
-    expect((await send("/recipe", { dish: "파스타", servings: 2 }, env, { waitUntil: (p: Promise<unknown>) => held.push(p) })).status).toBe(200);
+    const res = send("/recipe", { dish: "파스타", servings: 2 }, env, { waitUntil: (p: Promise<unknown>) => held.push(p) });
+    await started;
     expect(held).toHaveLength(1);
+    let done = false;
+    void held[0].then(() => { done = true; });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(done).toBe(false);
+    answer(jsonResponse(claudeMessage(JSON.stringify(SAMPLE_RECIPE))));
+    expect((await res).status).toBe(200);
     await expect(held[0]).resolves.toBeUndefined();
   });
 });
@@ -103,6 +146,26 @@ describe("영상·페이지", () => {
     const e = await trendingRecipes({ YOUTUBE_API_KEY: "secret-key" }, null, Date.now(), f).catch((x) => x);
     expect(e).toMatchObject({ status: 502 });
     expect(JSON.stringify(warn.mock.calls) + e.message).not.toContain("secret-key");
+    warn.mockRestore();
+  });
+});
+
+describe("끊긴 연결", () => {
+  it("릴스 영상은 느려도 끝까지 받고, 30초 넘게 멈추면 끊는다", async () => {
+    vi.useFakeTimers();
+    let signal!: AbortSignal, push!: ReadableStreamDefaultController<Uint8Array>;
+    const f = (async (_u: any, init: any) => { signal = init.signal; return new Response(new ReadableStream<Uint8Array>({ start(c) { push = c; } }), { headers: { "content-type": "video/mp4" } }); }) as typeof fetch;
+    const v = (await fetchInstagramVideo("https://scontent.cdninstagram.com/v/a.mp4", f))!;
+    const reader = v.body.getReader();
+    for (let i = 0; i < 4; i++) { const got = reader.read(); await vi.advanceTimersByTimeAsync(25_000); push.enqueue(new Uint8Array(10)); expect((await got).value).toHaveLength(10); }
+    expect(signal.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(31_000);
+    expect(signal.aborted).toBe(true);
+  });
+  it("영상 올리기가 끊기면 '서버 오류'가 아니라 올리지 못했다고 알린다", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const f = (async () => { throw new TypeError("fetch failed"); }) as typeof fetch;
+    await expect(geminiUploadVideo("k", new Uint8Array(2000), "video/mp4", f)).rejects.toMatchObject({ status: 502, message: expect.stringContaining("올리지 못했어요") });
     warn.mockRestore();
   });
 });
