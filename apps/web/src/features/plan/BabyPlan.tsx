@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { ArrowLeftRight, Baby, ChevronRight, Plus } from "lucide-react";
 import {
-  BABY_STAGES, STAGE_FROM, addDays, babyMealsPerDay, babyPlanFrom, babyRecipeById, babyStage, babyToConfirm, babyWeekMonotone, babyIronGap, draftBabyWeek, forStage, guessFood, monthDay, reviewBabyWeek, weekDays,
+  BABY_STAGES, STAGE_FROM, addDays, babyMealsPerDay, babyPausedBy, babyPlanFrom, babyRecipeById, babyStage, babyToConfirm, babyWeekMonotone, babyIronGap, draftBabyWeek, forStage, guessFood, monthDay, reviewBabyWeek, weekDays,
   type BabyDay, type BabyPlanNote, type BabyProfile, type BabyRecipe, type StageId,
 } from "@cook/shared";
 import { FullScreen } from "../../components/FullScreen";
@@ -163,7 +163,7 @@ function Week({ baby, familyId, initialStart, onClose }: { baby: BabyProfile; fa
       {recipe && ctx && <RecipeSheet r={recipe} ctx={ctx} months={months} onClose={() => setRecipe(null)} />}
       {staging && <StageSheet stage={stage} months={months} onClose={() => setStaging(false)} />}
       {draft && user && (
-        <BabyDraftSheet baby={baby} dates={draftDates} asked={draft.dates.length} planned={draftPlanned} avoid={draft.replace} fridge={fridge} today={today} onClose={() => setDraft(null)}
+        <BabyDraftSheet baby={baby} dates={draftDates} asked={draft.dates.filter((d) => d >= today).length} planned={draftPlanned} avoid={draft.replace} fridge={fridge} today={today} onClose={() => setDraft(null)}
           onSave={async (list) => {
             const old = entries.filter((e) => draft.old.includes(e.id) && list.some((x) => x.date === e.date)).map((e) => e.id);
             await addPlanEntries(familyId, user.uid, list, old);
@@ -185,6 +185,7 @@ function BabyDraftSheet({ baby, dates, asked, planned, avoid, fridge, today, onC
   /** 저장하는 동안에는 방금 넣은 줄 때문에 목록이 비어 보이지 않게 누르기 전 것을 보여 준다 */
   const [held, setHeld] = useState<{ list: BabyDay[]; days: number } | null>(null);
   const list = held?.list ?? live, open = held?.days ?? dates.length;
+  const paused = babyPausedBy(baby, today);
   const swap = (date: string, id: string) => setRejected((x) => {
     const no = [...(x[date] ?? []), id];
     // 한 바퀴 돌았으면 처음부터 다시
@@ -205,7 +206,9 @@ function BabyDraftSheet({ baby, dates, asked, planned, avoid, fridge, today, onC
       {babyWeekMonotone(baby, list) && <p className="px-5 pb-3 text-caption text-ink-2" data-testid="baby-draft-few">먹여 본 재료를 이유식 화면에 적어 두면 더 다양하게 짤 수 있어요</p>}
       {open < asked && <p className="px-5 pb-3 text-caption text-ink-2">그사이 다른 가족이 정한 날은 빼고 짰어요</p>}
       {list.length > 0 && list.length < open && <p className="px-5 pb-3 text-caption text-ink-2">{open - list.length}일은 지금 줄 수 있는 메뉴가 없어 비워 둬요</p>}
-      {list.length === 0 && open > 0 && <p className="px-5 py-8 text-center text-callout text-ink-3">지금 단계와 적어 둔 알레르기로 줄 수 있는 레시피가 없어요. 단계를 확인해 주세요</p>}
+      {list.length === 0 && open > 0 && <p className="px-5 py-8 text-center text-callout text-ink-3">{paused
+        ? `${paused}에 반응이 있어서 며칠은 새 재료를 쉬어요. 먹여 본 재료로 만들 수 있는 메뉴가 아직 없어요`
+        : "지금 줄 수 있는 메뉴가 없어요. 이유식 화면에서 단계와 먹여 본 재료를 확인해 주세요"}</p>}
       <ul className="border-line not-empty:border-y">
         {list.map((d) => (
           <DayRow key={d.date} date={d.date} today="">

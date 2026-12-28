@@ -2,7 +2,7 @@ import { useDay } from "../../lib/day";
 import { useMemo, useState } from "react";
 import { Baby, CalendarDays, Check, ChevronRight, Plus } from "lucide-react";
 import {
-  addDays, babyRecipeById, babyShoppingRecipe, combinePlanIngredients, daysUntil, formatAmount, isBabyRecipe, needsAsRecipe, planShopping, provisionalKey, reviewBabyWeek, weekDays,
+  addDays, babyRecipeById, babyShoppingRecipe, combinePlanIngredients, daysUntil, formatAmount, isBabyRecipe, needsAsRecipe, planShopping, plannable, provisionalKey, reviewBabyWeek, weekDays,
   DEFAULT_STAPLES, type MealSlot,
 } from "@cook/shared";
 import { useFamily } from "../../lib/family";
@@ -34,13 +34,13 @@ import { SLOTS, addPlanEntries, addPlanEntry, isBabyEntry, removePlanEntry, useP
 
 const SLOT_OPTIONS = SLOTS.map((s) => ({ value: s, label: s }));
 type Finder = (e: PlanDoc) => RecipeDoc | undefined;
-/** 식단 줄의 레시피. 아직 레시피가 없던 새 메뉴는 같은 이름으로 저장한 것이 생기면 그것 */
-function useFinder(recipes: RecipeDoc[]): Finder {
+/** 식단 줄의 레시피. 아직 레시피가 없던 새 메뉴는 같은 이름으로 저장한 것이 있으면 그것 (싫어하는 재료가 든 것은 잇지 않는다) */
+function useFinder(recipes: RecipeDoc[], dislikes?: readonly string[]): Finder {
   return useMemo(() => {
     const byId = new Map(recipes.map((r) => [r.id, r]));
-    const byName = new Map(recipes.filter((r) => !isBabyRecipe(r.tags)).map((r) => [provisionalKey(r.title), r]));
+    const byName = new Map(recipes.filter((r) => plannable(r, dislikes)).map((r) => [provisionalKey(r.title), r]));
     return (e) => (e.recipeId ? byId.get(e.recipeId) : byName.get(provisionalKey(e.title)));
-  }, [recipes]);
+  }, [recipes, dislikes]);
 }
 const asNew = (e: PlanDoc): NewPlanEntry => ({ date: e.date, slot: e.slot, recipeId: e.recipeId, title: e.title, servings: e.servings, kind: e.kind, babyId: e.babyId, needs: e.needs });
 /** 고르는 중인 칸: replace 가 있으면 그 줄을 바꾼다 */
@@ -69,7 +69,7 @@ export function PlanScreen({ initialStart, onClose }: { initialStart?: string; o
   const [drafting, setDrafting] = useState(false);
   const [babyOpen, setBabyOpen] = useState(false);
   const [shopOpen, setShopOpen] = useState(false);
-  const find = useFinder(recipes);
+  const find = useFinder(recipes, family?.profile.dislikes);
   const profileStaples = family?.profile.staples;
   const staples = useMemo(() => profileStaples ?? [...DEFAULT_STAPLES], [profileStaples]);
 
@@ -369,13 +369,13 @@ export function AddToPlanSheet({ recipe, recipeId, servings: initialServings, on
 
 /** 뭐 먹지 탭: 오늘 식단 + 식단 입구. where="top"은 오늘 식단이 있을 때만, "bottom"은 없을 때만 그린다 */
 export function PlanSection({ where = "any" }: { where?: "top" | "bottom" | "any" }) {
-  const { familyId } = useFamily();
+  const { familyId, family } = useFamily();
   const { openRecipe, openPlan } = useNav();
   const today = useDay();
   const { entries: all } = usePlan(familyId, today, 14);
   const { baby } = useBaby();
   const { recipes } = useRecipes(familyId);
-  const find = useFinder(recipes);
+  const find = useFinder(recipes, family?.profile.dislikes);
   const entries = all.filter((e) => !isBabyEntry(e));
   // 이유식은 시작한 뒤, 오늘 줘도 되는 것만
   const babyToday = baby?.startedAt ? all.find((e) => isBabyEntry(e) && e.date === today) : undefined;

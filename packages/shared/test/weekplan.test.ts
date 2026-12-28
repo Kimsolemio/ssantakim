@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ALLERGENS, BABY_FOODS, BabyProfile, MealPlanEntry, addDays, babyContext, findBabyFood, forStage, markTried, babyPlanFrom, babyRecipeById, babyShoppingRecipe, babyToConfirm, babyIronGap, babyWeekMonotone, monthDay, draftBabyWeek, draftWeek, needsAsRecipe, planShopping, combinePlanIngredients, plannable, pickableCount, fridgeLeftFor, provisionalKey, reviewBabyWeek, weekDays, type Ingredient, type Recipe } from "../src";
+import { ALLERGENS, BABY_FOODS, BABY_RECIPES, BabyProfile, babyPausedBy, MealPlanEntry, addDays, babyContext, findBabyFood, forStage, markTried, babyPlanFrom, babyRecipeById, babyShoppingRecipe, babyToConfirm, babyIronGap, babyWeekMonotone, monthDay, draftBabyWeek, draftWeek, needsAsRecipe, planShopping, combinePlanIngredients, plannable, pickableCount, fridgeLeftFor, provisionalKey, reviewBabyWeek, weekDays, type Ingredient, type Recipe } from "../src";
 
 const T = "2026-12-28"; // 월요일
 const ing = (name: string, qty: number | null, unit: Ingredient["unit"], o: Partial<Ingredient> = {}): Ingredient => ({ name, key: provisionalKey(name), qty, unit, scalable: true, optional: false, group: "주재료", ...o });
@@ -186,9 +186,9 @@ describe("한 주 이유식 짜기", () => {
       }
     }
   });
-  it("어떤 알레르기든, 빼도 되는 재료로도 나오지 않는다. 이른 재료도 그렇다", () => {
+  it.each(Object.keys(ALLERGENS))("%s 알레르기: 빼도 되는 재료로도 나오지 않는다. 이른 재료도 그렇다", (a) => {
     const known = ok(...BABY_FOODS.map((f) => f.id));
-    for (const a of Object.keys(ALLERGENS)) for (const [age, stage] of [[190, "early"], [244, "mid"], [330, "late"], [420, "done"]] as const) {
+    for (const [age, stage] of [[190, "early"], [244, "mid"], [330, "late"], [420, "done"]] as const) {
       const p = baby({ birth: addDays(T, -age), stage, startedAt: addDays(T, -60), allergies: [a], tried: known });
       const w = draftBabyWeek(p, weeks(3), { today: T });
       expect(w.length, `${a} ${stage}`).toBeGreaterThan(0);
@@ -246,6 +246,23 @@ describe("한 주 이유식 짜기", () => {
     expect(plan.find((d) => d.fresh)!.date >= addDays(T, 4)).toBe(true);
     expect(babyToConfirm(baby({ ...at, tried: { ...ok("rice"), potato: w("감자", 10), zucchini: w("애호박", 1) } }), T)).toBe("감자");
   });
+  it("지켜보는 사이 만 6개월이 되어도, 남은 다른 재료를 다 지켜본 뒤에 새 재료를 시작한다", () => {
+    // 어제 만 6개월. 이틀 전에 감자(첫 달 이레 → 짧아져 사흘), 오늘 애호박(사흘)
+    const p = baby({ birth: "2026-06-27", stage: "early", startedAt: "2026-12-10", tried: { ...ok("rice"), potato: { name: "감자", firstAt: "2026-12-26", result: "watching" }, zucchini: { name: "애호박", firstAt: "2026-12-28", result: "watching" } } });
+    const plan = draftBabyWeek(p, Array.from({ length: 7 }, (_, i) => addDays("2026-12-28", i)), { today: "2026-12-28" });
+    expect(plan.find((d) => d.fresh)!.date).toBe("2026-12-31");
+  });
+  it("같은 날 안전한 두 줄이면 처음 먹이는 재료 쪽을 알린다. 차례가 바뀌어도 그렇다", () => {
+    const p = baby({ birth: addDays(T, -200), stage: "early", startedAt: addDays(T, -20), tried: ok("rice") });
+    const two = ["potato-gruel", "rice-gruel"].map((babyId) => ({ date: T, babyId }));
+    for (const e of [two, [...two].reverse()]) expect(reviewBabyWeek(p, e, T).get(T)).toMatchObject({ stop: null, fresh: { id: "potato" } });
+  });
+  it("이상 반응 뒤 쉬는 중이면 그 재료를 알려 준다", () => {
+    const p = baby({ birth: addDays(T, -200), stage: "early", startedAt: addDays(T, -20), tried: { potato: { name: "감자", firstAt: addDays(T, -9), result: "bad", badAt: addDays(T, -1) } } });
+    expect(draftBabyWeek(p, weeks(1).slice(0, 3), { today: T })).toEqual([]);
+    expect(babyPausedBy(p, T)).toBe("감자");
+    expect(babyPausedBy(p, addDays(T, 4))).toBeNull();
+  });
   it("고기를 곁들인 말이 메뉴와 단계에 맞는다", () => {
     const end = (id: string) => babyRecipeById(id)!.steps.slice(-2).join(" ");
     expect(end("potato-gruel+beef")).toMatch(/곱게 으깨요.*다 된 미음에 으깬 쇠고기를/);
@@ -255,6 +272,8 @@ describe("한 주 이유식 짜기", () => {
     const r = babyRecipeById("potato-gruel")!;
     expect(forStage(r, "early")).toBe(r);
     expect(forStage(r, "late").tip).toContain("체에 거르지 말고");
+    for (const x of BABY_RECIPES.filter((x) => x.kind === "early")) expect(forStage(x, "late").steps.join(" "), x.title).not.toMatch(/고운체|쌀[^.]*곱게 갈/);
+    expect(forStage(babyRecipeById("rice-gruel")!, "done").tip).not.toContain("주르륵");
   });
   it("알레르기와 이상 반응이 있던 재료는 나오지 않는다", () => {
     const p = baby({ birth: addDays(T, -250), stage: "mid", startedAt: addDays(T, -90), allergies: ["soy", "fish"], tried: { ...ok("rice"), beef: { name: "쇠고기", firstAt: addDays(T, -20), result: "bad" } } });

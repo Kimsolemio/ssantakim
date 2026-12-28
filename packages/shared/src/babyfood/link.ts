@@ -49,13 +49,15 @@ export function decodeBabyLink(text: string, today = localDate()): BabyLink | nu
 /**
  * 두 앱의 기록을 합친다. 안전한 쪽으로: 이상 반응은 어느 한쪽에만 있어도 남기고, 알레르기는 모두 모은다.
  * 처음 먹인 날은 빠른 쪽, 결과는 괜찮았음이 지켜보는 중보다 앞선다.
+ * 코드에는 반응이 있던 날이 없어서, 여기서 처음 알게 된 이상 반응은 가져온 날의 것으로 본다 (그날부터 새 재료를 며칠 쉰다)
  */
-export function mergeBabyLink(cur: BabyProfile | null, inc: BabyLink): BabyProfile {
+export function mergeBabyLink(cur: BabyProfile | null, inc: BabyLink, today = localDate()): BabyProfile {
   const rank = { watching: 0, ok: 1, bad: 2 } as const;
   const tried: BabyProfile["tried"] = { ...(cur?.tried ?? {}) };
   for (const [id, t] of Object.entries(inc.tried)) {
     const c = tried[id];
     tried[id] = !c ? t : { ...c, firstAt: c.firstAt < t.firstAt ? c.firstAt : t.firstAt, result: rank[t.result] > rank[c.result] ? t.result : c.result };
+    if (t.result === "bad" && c?.result !== "bad") tried[id] = { ...tried[id], badAt: today };
   }
   const starts = [cur?.startedAt, inc.startedAt].filter((x): x is string => !!x).sort();
   return { name: cur?.name ?? "", birth: cur?.birth ?? inc.birth, startedAt: starts[0] ?? null, stage: cur?.stage ?? null, allergies: [...new Set([...(cur?.allergies ?? []), ...inc.allergies])], tried };

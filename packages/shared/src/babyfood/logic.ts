@@ -2,7 +2,7 @@
  * 이유식 판정: 월령·알레르기·먹어 본 재료로 "지금 먹여도 되는가"를 정한다.
  * 요리조리 화면·AI 서버·아이하루가 모두 이 파일 하나를 쓴다 (규칙이 갈라지지 않게).
  */
-import { provisionalKey } from "../keys";
+import { addDays, provisionalKey } from "../keys";
 import { foodBaseName } from "../matching";
 import type { Ingredient, RecipeDraft } from "../schemas";
 import { allergensInName, findAllergenWords, maskIdioms } from "./allergens";
@@ -402,6 +402,15 @@ export function watchDays(food: BabyFood | null, startedAt: string | null, today
   if (birth && babyMonths(birth, today) >= 6) return 3;
   if (!startedAt || daysBetween(startedAt, today) < 30) return 7;
   return 3;
+}
+/** 그날 시작한 재료를 모두 며칠 지켜보는가. 지켜보는 동안 만 6개월이 되면 남은 날도 짧은 쪽으로 (고기가 늦어지지 않게) */
+export function watchSpan(food: BabyFood | null, startedAt: string | null, from: string, birth?: string): number {
+  const full = watchDays(food, startedAt, from, birth);
+  for (let n = 1; birth && n < full; n++) {
+    const d = addDays(from, n);
+    if (babyMonths(birth, d) >= 6 && n >= watchDays(food, startedAt, d, birth)) return n;
+  }
+  return full;
 }
 
 // ───────── 레시피

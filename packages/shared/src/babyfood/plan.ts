@@ -16,7 +16,7 @@ import { addDays } from "../keys";
 import { sameFood } from "../matching";
 import type { FridgeItem } from "../schemas";
 import type { BabyFood } from "./foods";
-import { babyContext, babyFoodById, babyRecipeReady, checkBabyRecipe, daysBetween, findBabyFood, watchDays } from "./logic";
+import { babyContext, babyFoodById, babyRecipeReady, checkBabyRecipe, daysBetween, findBabyFood, watchSpan } from "./logic";
 import type { StageId } from "./guide";
 import type { BabyContext, BabyProfile } from "./profile";
 import { BABY_RECIPES, MEAT_GRUELS, type BabyRecipe, type BabyRecipeKind } from "./recipes";
@@ -62,7 +62,9 @@ export function babyRecipeById(id: string | undefined): BabyRecipe | undefined {
 /** 보여 줄 때: 후기·완료기에 먹여 본 재료가 적어 미음 레시피를 쓰는 날은 되직하게 만들라고 덧붙인다 */
 export function forStage(r: BabyRecipe, stage: StageId): BabyRecipe {
   if (r.kind !== "early" || (stage !== "late" && stage !== "done")) return r;
-  return { ...r, tip: ["지금 단계에는 체에 거르지 말고, 쌀알과 건더기를 조금 남겨 되직하게 만들어요.", r.tip].filter(Boolean).join(" ") };
+  const steps = r.steps.map((s) => s.replace("분쇄기에 곱게 갈", "분쇄기에 살짝만 갈").replace("푹 끓인 뒤 고운체에 걸러요.", "푹 끓여요. 체에는 거르지 않아요.").replace(/^고운체에 걸러요\.$/, "체에는 거르지 않아요.").replace("고운체에 내려요.", "잘게 으깨요."));
+  // 쌀미음의 팁은 첫 이유식의 묽기라 되직하게 만들라는 말과 어긋난다
+  return { ...r, steps, tip: ["지금 단계에는 체에 거르지 말고, 쌀알과 건더기를 조금 남겨 되직하게 만들어요.", baseId(r) === "rice-gruel" ? undefined : r.tip].filter(Boolean).join(" ") };
 }
 /** 지금 단계 (부모가 고른 것, 안 골랐으면 초기) */
 export const babyStage = (p: BabyProfile): StageId => p.stage ?? "early";
@@ -95,7 +97,7 @@ export function babyPlanFrom(p: BabyProfile, today: string): string | null {
 /** 지켜보는 중인 재료들, 늦게 끝나는 것부터 */
 function watchingNow(p: BabyProfile): Watch[] {
   return Object.entries(p.tried).filter(([, t]) => t.result === "watching")
-    .map(([id, t]) => ({ id, from: t.firstAt, of: watchDays(babyFoodById(id) ?? null, p.startedAt, t.firstAt, p.birth) }))
+    .map(([id, t]) => ({ id, from: t.firstAt, of: watchSpan(babyFoodById(id) ?? null, p.startedAt, t.firstAt, p.birth) }))
     .sort((a, b) => addDays(b.from, b.of).localeCompare(addDays(a.from, a.of)) || b.from.localeCompare(a.from));
 }
 function begin(p: BabyProfile, today: string): State {
@@ -110,9 +112,7 @@ function begin(p: BabyProfile, today: string): State {
   return { ...base, watch, unresolved: daysBetween(watch.from, today) >= watch.of ? watch.id : null };
 }
 /** 그날이 되었을 때: 지켜보는 날이 지났으면 괜찮았다고 보고 넘어간다 (오늘 이미 지난 것은 표시를 기다린다) */
-function advance(s: State, date: string, today: string, p: BabyProfile): State {
-  // 지켜보는 동안 만 6개월이 되면 남은 날도 짧은 쪽으로 (고기가 늦어지지 않게)
-  if (s.watch && babyContext(p, date).months >= 6) s = { ...s, watch: { ...s.watch, of: Math.min(s.watch.of, watchDays(babyFoodById(s.watch.id) ?? null, p.startedAt, date, p.birth)) } };
+function advance(s: State, date: string, today: string): State {
   if (!s.watch || daysBetween(s.watch.from, date) < s.watch.of) return s;
   if (s.unresolved && date <= today) return s;
   return { ...s, ok: new Set([...s.ok, s.watch.id]), watch: null, unresolved: null };
@@ -145,7 +145,7 @@ function judge(r: BabyRecipe, date: string, ctx: BabyContext, s: State): Judge {
   return { ok: true, fresh: fresh[0].id };
 }
 function start(s: State, id: string, date: string, p: BabyProfile): State {
-  return { ...s, watch: { id, from: date, of: watchDays(babyFoodById(id) ?? null, p.startedAt, date, p.birth) }, unresolved: null };
+  return { ...s, watch: { id, from: date, of: watchSpan(babyFoodById(id) ?? null, p.startedAt, date, p.birth) }, unresolved: null };
 }
 /** 고기·생선·달걀이 들었는가 (국물로 우린 것과 빼도 되는 재료는 세지 않는다) */
 const hasAnimal = (r: BabyRecipe) => r.ingredients.some((i) => {
@@ -186,7 +186,7 @@ export function draftBabyWeek(p: BabyProfile, dates: string[], o: BabyWeekOption
   const last = new Map<string, number>(); // 레시피 → 마지막으로 준 날의 순번
   let s = begin(p, o.today);
   for (const [n, date] of all.entries()) {
-    s = advance(s, date, o.today, p);
+    s = advance(s, date, o.today);
     if (!want.has(date)) {
       const r = planned.get(date);
       const j = r && judge(r, date, ctxOn(date, p, s), s);
@@ -255,14 +255,17 @@ export type BabyPlanNote = Pick<BabyDay, "fresh" | "watch"> & { /** 지금 기�
  */
 export function reviewBabyWeek(p: BabyProfile, entries: { date: string; babyId?: string }[], today: string): Map<string, BabyPlanNote> {
   const out = new Map<string, BabyPlanNote>();
-  // 같은 날에 두 줄이 있으면(가족 둘이 함께 짰을 때) 안 되는 쪽의 이유를 남긴다
-  const put = (date: string, n: BabyPlanNote) => { if (!out.get(date)?.stop) out.set(date, n); };
+  // 같은 날에 두 줄이 있으면(가족 둘이 함께 짰을 때) 안 되는 쪽의 이유를, 없으면 처음 먹이는 재료가 있는 쪽을 남긴다
+  const put = (date: string, n: BabyPlanNote) => {
+    const had = out.get(date);
+    if (!had || (!had.stop && (n.stop || n.fresh || !had.fresh))) out.set(date, n);
+  };
   const first = babyPlanFrom(p, today);
   let s = begin(p, today);
   for (const e of [...entries].filter((x) => x.date >= today).sort((a, b) => a.date.localeCompare(b.date))) {
     const none = { fresh: null, watch: null };
     if (!first || e.date < first) { put(e.date, { ...none, stop: p.startedAt ? "아직 시작할 때가 아니에요" : "이유식을 시작하면 보여요" }); continue; }
-    s = advance(s, e.date, today, p);
+    s = advance(s, e.date, today);
     const r = babyRecipeById(e.babyId);
     if (!r) { put(e.date, { ...none, stop: "이유식 표에 없는 메뉴예요" }); continue; }
     const j = judge(r, e.date, ctxOn(e.date, p, s), s);
@@ -278,6 +281,10 @@ export function babyWeekMonotone(p: BabyProfile, days: { recipe: BabyRecipe }[])
   const stage = babyStage(p);
   if ((stage === "late" || stage === "done") && days.some((d) => d.recipe.kind === "early" && !MEAT_GRUELS.some((m) => m.id === baseId(d.recipe)))) return true;
   return stage !== "early" && days.length >= 5 && new Set(days.map((d) => baseId(d.recipe))).size <= 2;
+}
+/** 이상 반응 뒤라 새 재료를 쉬는 중이면 그 재료 이름 */
+export function babyPausedBy(p: BabyProfile, today: string): string | null {
+  return begin(p, today).quiet?.name ?? null;
 }
 /** 지켜볼 날이 지났는데 괜찮았는지 아직 표시하지 않은 재료 */
 export function babyToConfirm(p: BabyProfile, today: string): string | null {

@@ -136,7 +136,10 @@ describe("저장·연결", () => {
     const back = decodeBabyLink(`아이하루에서 보냈어요 ${code} 끝`)!;
     expect(back).toEqual({ birth: a.birth, startedAt: a.startedAt, allergies: a.allergies, tried: a.tried });
     const b = BabyProfile.parse({ name: "우리", birth: "2024-08-10", startedAt: "2025-01-15", allergies: ["milk"], tried: { apple: { name: "사과", firstAt: "2025-01-25", result: "ok" }, potato: { name: "감자", firstAt: "2025-01-11", result: "watching" } } });
-    const m = mergeBabyLink(b, back);
+    const m = mergeBabyLink(b, back, "2025-02-01");
+    // 여기서 처음 알게 된 이상 반응은 오늘 것으로 보고 새 재료를 쉰다. 다시 가져와도 날짜는 그대로다
+    expect(m.tried.apple.badAt).toBe("2025-02-01");
+    expect(mergeBabyLink(m, back, "2025-03-01").tried.apple.badAt).toBe("2025-02-01");
     expect(m).toMatchObject({ name: "우리", startedAt: "2025-01-10", allergies: ["milk", "egg"] });
     expect(m.tried.apple).toMatchObject({ result: "bad", firstAt: "2025-01-20" });
     expect(m.tried.potato).toMatchObject({ result: "ok", firstAt: "2025-01-11" });
