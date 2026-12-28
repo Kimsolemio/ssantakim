@@ -142,7 +142,7 @@ function TodayPane({ baby, months, ctx, onClose, goFoods }: PaneProps & { onClos
           <SectionHeader title="지켜보는 재료" />
           <Card className="mx-5 overflow-hidden"><ul>
             {watching.map(([id, t]) => {
-              const days = watchDays(findBabyFood(t.name), baby.startedAt, today);
+              const days = watchDays(findBabyFood(t.name), baby.startedAt, today, baby.birth);
               const n = daysBetween(t.firstAt, today) + 1;
               return (
                 <li key={id} data-testid="watching" className={`${rowLinePlain} px-4 py-3`}>
@@ -349,7 +349,7 @@ function FoodSheet({ food, baby, ctx, months, onClose }: PaneProps & { food: Bab
   const others = Object.entries(baby.tried).filter(([id, x]) => id !== food.id && x.result === "watching");
   const save = (x: TriedFood | null, msg: string) => void settle(setTried(food.id, x)).then(() => { toast.show(msg, { kind: "done" }); onClose(); }).catch((e) => toast.show(writeErrorMessage(e), { kind: "error" }));
   const start = () => {
-    save({ name: food.name, firstAt: today, result: "watching" }, `${food.name}: ${watchDays(food, baby.startedAt, today)}일 동안 지켜봐요`);
+    save({ name: food.name, firstAt: today, result: "watching" }, `${food.name}: ${watchDays(food, baby.startedAt, today, baby.birth)}일 동안 지켜봐요`);
   };
   const canStart = v.status === "new" || v.status === "limit";
   return (

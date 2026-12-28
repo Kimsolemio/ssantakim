@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { ArrowLeftRight, Baby, ChevronRight, Plus } from "lucide-react";
 import {
-  BABY_STAGES, STAGE_FROM, addDays, babyMealsPerDay, babyPlanFrom, babyRecipeById, babyStage, babyToConfirm, babyWeekLacksIron, draftBabyWeek, guessFood, monthDay, reviewBabyWeek, weekDays,
+  BABY_STAGES, STAGE_FROM, addDays, babyMealsPerDay, babyPlanFrom, babyRecipeById, babyStage, babyToConfirm, babyWeekMonotone, babyIronGap, draftBabyWeek, guessFood, monthDay, reviewBabyWeek, weekDays,
   type BabyPlanNote, type BabyProfile, type BabyRecipe, type StageId,
 } from "@cook/shared";
 import { FullScreen } from "../../components/FullScreen";
@@ -98,6 +98,7 @@ function Week({ baby, familyId, initialStart, onClose }: { baby: BabyProfile; fa
   const wrong = entries.filter((e) => notes.get(e.date)?.stop);
   const blank = days.filter((d) => from && d >= from && !entries.some((e) => e.date === d));
   const confirm = babyToConfirm(baby, today);
+  const iron = babyIronGap(baby, entries, today);
   const opened = entries.find((e) => e.id === openId);
   const fresh = opened ? notes.get(opened.date)?.fresh : null;
   const fail = (e: unknown) => toast.show(`저장하지 못했어요: ${writeErrorMessage(e)}`, { kind: "error", raised: true });
@@ -116,7 +117,8 @@ function Week({ baby, familyId, initialStart, onClose }: { baby: BabyProfile; fa
       </div>
       {!from ? <Banner kind="warning" className="mx-5 mb-3">만 4개월이 되는 {formatDay(monthDay(baby.birth, 4))}부터 짤 수 있어요</Banner>
         : confirm ? <Banner kind="warning" className="mx-5 mb-3" action={{ label: "적기", onClick: () => openBaby("today") }}>{josa(confirm, "은/는")} 괜찮았나요? 적어야 다음 재료로 넘어가요</Banner>
-          : babyWeekLacksIron(baby, entries.filter((e) => e.date >= today), today) ? <Banner kind="info" onCanvas className="mx-5 mb-3" action={{ label: "재료 보기", onClick: () => openBaby("foods") }}>이번 식단에는 철분이 든 고기가 없어요</Banner> : null}
+          : iron === "ask" ? <Banner kind="warning" className="mx-5 mb-3">고기에 반응이 있었어요. 철분을 어떤 음식으로 채울지 소아청소년과에 물어봐 주세요</Banner>
+            : iron ? <Banner kind="info" onCanvas className="mx-5 mb-3" action={{ label: "재료 보기", onClick: () => openBaby("foods") }}>고기·생선·달걀이 없는 날이 있어요. 6개월부터는 날마다 먹이는 게 좋아요</Banner> : null}
       <Card className="mx-5 overflow-hidden"><ul>
         {days.map((d) => {
           const e = entries.find((x) => x.date === d);
@@ -189,6 +191,7 @@ function BabyDraftSheet({ baby, dates, planned, avoid, fridge, today, onClose, o
         <Button block loading={busy} disabled={list.length === 0} onClick={() => void save()}>{busy ? "넣는 중…" : "식단에 넣기"}</Button>
       </>}>
       <p className="px-5 pb-3 text-caption text-ink-3">새 재료는 한 번에 한 가지예요. 기분과 몸 상태가 좋은 날에 시작해요</p>
+      {babyWeekMonotone(baby, list) && <p className="px-5 pb-3 text-caption text-ink-2" data-testid="baby-draft-few">먹여 본 재료를 이유식 화면에 적어 두면 더 다양하게 짤 수 있어요</p>}
       {list.length === 0 && <p className="px-5 py-8 text-center text-callout text-ink-3">지금 단계와 적어 둔 알레르기로 줄 수 있는 레시피가 없어요. 단계를 확인해 주세요</p>}
       <ul className="border-line not-empty:border-y">
         {list.map((d) => (

@@ -383,9 +383,13 @@ export function scanBabyText(text: string, ctx: Ctx, o: { known?: string[]; titl
   return [...hits.values()];
 }
 
-/** 새 재료를 며칠 지켜볼까 (339·347·350쪽) */
-export function watchDays(food: BabyFood | null, startedAt: string | null, today: string): number {
+/**
+ * 새 재료를 며칠 지켜볼까. 자료(339·347·350쪽)는 첫 달 7일, 그 뒤 3일, 조개 5일이다.
+ * 만 6개월이 지나면 첫 달이어도 3일로 본다: 재료마다 7일이면 철분이 든 고기가 그만큼 늦어진다 (질병관리청 "며칠", CDC·미국소아과학회 3~5일)
+ */
+export function watchDays(food: BabyFood | null, startedAt: string | null, today: string, birth?: string): number {
   if (food?.group === "조개류") return 5;
+  if (birth && babyMonths(birth, today) >= 6) return 3;
   if (!startedAt || daysBetween(startedAt, today) < 30) return 7;
   return 3;
 }

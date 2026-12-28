@@ -146,5 +146,8 @@ describe("저장·연결", () => {
     expect(watchDays(findBabyFood("감자"), "2025-01-01", "2025-01-10")).toBe(7);
     expect(watchDays(findBabyFood("감자"), "2025-01-01", "2025-03-01")).toBe(3);
     expect(watchDays(findBabyFood("바지락"), "2025-01-01", "2026-03-01")).toBe(5);
+    // 6개월이 지나 시작하면 첫 달이어도 3일 (고기가 늦어지지 않게)
+    expect(watchDays(findBabyFood("감자"), "2025-07-05", "2025-07-10", "2025-01-01")).toBe(3);
+    expect(watchDays(findBabyFood("감자"), "2025-05-05", "2025-05-10", "2025-01-01")).toBe(7);
   });
 });
