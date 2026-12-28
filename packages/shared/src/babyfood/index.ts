@@ -5,3 +5,4 @@ export * from "./allergens";
 export * from "./logic";
 export * from "./profile";
 export * from "./link";
+export * from "./plan";

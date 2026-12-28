@@ -505,13 +505,15 @@ const planDay = (d) => mom.locator(`[data-testid="plan-day"][data-date="${d}"]`)
 await planDay(todayStr).getByRole("button", { name: /식단 추가$/ }).click();
 await mom.getByTestId("plan-pick").getByRole("button", { name: "알리오올리오", exact: true }).click();
 await mom.getByTestId("toast").getByText(/오늘 저녁에 알리오올리오 넣었어요/).waitFor();
-await planDay(todayStr).getByTestId("plan-entry").filter({ hasText: "알리오올리오" }).getByText("저녁 · 2인분").waitFor();
-// 같은 날 점심도: 떡볶이 3인분
-await planDay(todayStr).getByRole("button", { name: /식단 추가$/ }).click();
+await planDay(todayStr).getByTestId("plan-entry").filter({ hasText: "알리오올리오" }).getByText("오늘 저녁").waitFor();
+// 같은 날 점심도: 떡볶이 3인분 (이미 있는 날은 음식을 눌러 하나 더 넣는다)
+await planDay(todayStr).getByTestId("plan-entry").filter({ hasText: "알리오올리오" }).click();
+await mom.getByTestId("plan-entry-sheet").getByText("오늘 저녁 · 2인분").waitFor();
+await mom.getByTestId("plan-entry-sheet").getByRole("button", { name: "이 날에 하나 더 넣기" }).click();
 await mom.getByTestId("plan-pick").getByRole("radio", { name: "점심" }).click();
 await mom.getByTestId("plan-pick").getByLabel("인분 늘리기").click(); // 2 → 3
 await mom.getByTestId("plan-pick").getByRole("button", { name: "인스타 떡볶이", exact: true }).click();
-await planDay(todayStr).getByTestId("plan-entry").filter({ hasText: "인스타 떡볶이" }).getByText("점심 · 3인분").waitFor();
+await planDay(todayStr).getByTestId("plan-entry").filter({ hasText: "인스타 떡볶이" }).getByText("오늘 점심").waitFor();
 // 점심이 저녁보다 위
 assert.match(await planDay(todayStr).textContent(), /인스타 떡볶이.*알리오올리오/);
 await mom.screenshot({ path: `${shots}/28-week-plan.png` });
@@ -530,12 +532,14 @@ await mom.getByTestId("toast").getByText(/장보기에 \d+개 담았어요/).wai
 // 다 담으면 하단이 버튼 대신 한 줄 안내로 바뀐다
 await mom.getByTestId("plan-shopping-done").getByText("부족한 재료는 장보기에 다 담았어요").waitFor();
 // 식단의 요리를 열었다 돌아오면 식단 화면이 그대로 있다
-await planDay(todayStr).getByTestId("plan-entry").filter({ hasText: "알리오올리오" }).getByRole("button", { name: /알리오올리오/ }).first().click();
+await planDay(todayStr).getByTestId("plan-entry").filter({ hasText: "알리오올리오" }).click();
+await mom.getByTestId("plan-entry-sheet").getByRole("button", { name: "레시피 보기" }).click();
 await mom.getByRole("heading", { name: "재료", exact: true }).waitFor();
 await mom.getByLabel("뒤로").last().click();
 await mom.getByTestId("plan-range").waitFor();
 // 빼기 → 되돌리기
-await planDay(todayStr).getByRole("button", { name: /점심 인스타 떡볶이 빼기/ }).click();
+await planDay(todayStr).getByTestId("plan-entry").filter({ hasText: "인스타 떡볶이" }).click();
+await mom.getByTestId("plan-entry-sheet").getByRole("button", { name: /점심 인스타 떡볶이 빼기/ }).click();
 await mom.getByTestId("toast").getByText("되돌리기").click();
 await planDay(todayStr).getByTestId("plan-entry").filter({ hasText: "인스타 떡볶이" }).waitFor();
 await mom.getByLabel("뒤로").click();

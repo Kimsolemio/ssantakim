@@ -58,5 +58,5 @@ export function mergeBabyLink(cur: BabyProfile | null, inc: BabyLink): BabyProfi
     tried[id] = !c ? t : { ...c, firstAt: c.firstAt < t.firstAt ? c.firstAt : t.firstAt, result: rank[t.result] > rank[c.result] ? t.result : c.result };
   }
   const starts = [cur?.startedAt, inc.startedAt].filter((x): x is string => !!x).sort();
-  return { name: cur?.name ?? "", birth: cur?.birth ?? inc.birth, startedAt: starts[0] ?? null, allergies: [...new Set([...(cur?.allergies ?? []), ...inc.allergies])], tried };
+  return { name: cur?.name ?? "", birth: cur?.birth ?? inc.birth, startedAt: starts[0] ?? null, stage: cur?.stage ?? null, allergies: [...new Set([...(cur?.allergies ?? []), ...inc.allergies])], tried };
 }

@@ -31,6 +31,8 @@ export const BabyProfile = z.object({
   birth: YMD,
   /** 이유식을 시작한 날 (아직이면 null) */
   startedAt: YMD.nullable().catch(null).default(null),
+  /** 지금 하는 단계. 앱이 저절로 넘기지 않고 부모가 고른다 (없으면 초기부터) */
+  stage: z.enum(["early", "mid", "late", "done"]).nullable().catch(null).default(null),
   allergies: z.array(z.unknown()).transform((a) => a.filter((x): x is string => typeof x === "string")).default([]),
   /** 재료 id → 기록 */
   tried: Tried.default({}),

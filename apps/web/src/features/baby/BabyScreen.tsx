@@ -134,7 +134,7 @@ function TodayPane({ baby, months, ctx, onClose, goFoods }: PaneProps & { onClos
         </Card>
       )}
       {!baby.startedAt && months >= 4 && months < 13 && (
-        <ReadyCard months={months} onStart={() => void settle(saveBaby({ startedAt: today })).then(() => toast.show("오늘부터 이유식 시작이에요", { kind: "done" })).catch(say)} />
+        <ReadyCard months={months} onStart={() => void settle(saveBaby({ startedAt: today, stage: "early" })).then(() => toast.show("오늘부터 이유식 시작이에요", { kind: "done" })).catch(say)} />
       )}
 
       {watching.length > 0 && (
@@ -416,7 +416,7 @@ function RecipesPane({ months, ctx }: { months: number; ctx: BabyContext }) {
   );
 }
 
-function RecipeSheet({ r, ctx, months, onClose }: { r: BabyRecipe; ctx: BabyContext; months: number; onClose: () => void }) {
+export function RecipeSheet({ r, ctx, months, onClose }: { r: BabyRecipe; ctx: BabyContext; months: number; onClose: () => void }) {
   const { familyId } = useFamily();
   const { user } = useAuth();
   const { items: fridge } = useFridge(familyId);

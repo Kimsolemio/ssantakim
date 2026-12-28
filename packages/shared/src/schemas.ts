@@ -191,6 +191,12 @@ export const MealPlanEntry = z.object({
   /** 레시피를 지워도 무엇이었는지 보이게 이름을 함께 둔다 */
   title: z.string().default(""),
   servings: z.number().int().positive().max(20).default(2),
+  /** 누가 먹을 것인가. 예전 줄에는 없다 (없으면 우리 식사). 이유식은 판정 규칙이 달라 섞지 않는다 */
+  kind: z.enum(["family", "baby"]).optional().catch(undefined),
+  /** 이유식이면 이유식 표의 레시피 id (이때 recipeId 는 빈 값) */
+  babyId: z.string().max(60).optional(),
+  /** 아직 레시피가 없는 새 메뉴(recipeId 가 빈 값)의 살 것 이름 */
+  needs: z.array(z.string().min(1).max(40)).max(30).optional().catch(undefined),
   createdBy: z.string().optional(),
   createdAt: z.string().optional(),
 });

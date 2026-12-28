@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { addDoc, collection, deleteDoc, doc, onSnapshot, query, where } from "firebase/firestore";
+import { addDoc, collection, deleteDoc, doc, onSnapshot, query, where, writeBatch } from "firebase/firestore";
 import { MealPlanEntry, addDays, type MealSlot } from "@cook/shared";
 import { getDb } from "../../lib/firebase";
 import { settle } from "../../lib/write";
@@ -28,11 +28,28 @@ export function usePlan(familyId: string | null, start: string, days = 7) {
   return { entries, loading, error };
 }
 
-export async function addPlanEntry(familyId: string, uid: string, e: Pick<MealPlanEntry, "date" | "slot" | "recipeId" | "title" | "servings">) {
-  const p = MealPlanEntry.safeParse({ ...e, servings: Math.min(20, Math.max(1, Math.round(e.servings))), createdBy: uid, createdAt: new Date().toISOString() });
+export const isBabyEntry = (e: Pick<MealPlanEntry, "kind">) => e.kind === "baby";
+export type NewPlanEntry = Pick<MealPlanEntry, "date" | "slot" | "recipeId" | "title" | "servings" | "kind" | "babyId" | "needs">;
+
+/** 없는 칸(undefined)은 아예 빼고 보낸다 (Firestore 는 undefined 를 받지 않는다) */
+const present = <T extends object>(o: T): T => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T;
+function entryData(uid: string, e: NewPlanEntry): MealPlanEntry {
+  const p = MealPlanEntry.safeParse(present({ ...e, servings: Math.min(20, Math.max(1, Math.round(e.servings))), createdBy: uid, createdAt: new Date().toISOString() }));
   if (!p.success) throw new Error("식단에 넣을 수 없는 값이에요 (날짜·끼니를 다시 골라 주세요)");
-  const data = p.data;
-  await settle(addDoc(col(familyId), data));
+  return present(p.data);
+}
+
+export async function addPlanEntry(familyId: string, uid: string, e: NewPlanEntry) {
+  await settle(addDoc(col(familyId), entryData(uid, e)));
+}
+
+/** 여러 칸을 한 번에 넣는다. remove: 함께 지울 줄 (바꿔 넣을 때) */
+export async function addPlanEntries(familyId: string, uid: string, list: NewPlanEntry[], remove: string[] = []) {
+  if (!list.length && !remove.length) return;
+  const batch = writeBatch(getDb());
+  for (const e of list) batch.set(doc(col(familyId)), entryData(uid, e));
+  for (const id of remove) batch.delete(doc(col(familyId), id));
+  await settle(batch.commit());
 }
 
 export async function removePlanEntry(familyId: string, id: string) {

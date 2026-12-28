@@ -35,6 +35,7 @@ scripts/        아이콘 생성기 등
 
 - 데이터와 규칙은 `packages/shared/src/babyfood` 한 곳에 있다. 재료 표(`foods.ts`), 레시피(`recipes.ts`), 안내(`guide.ts`), 판정(`logic.ts`). 화면·AI 서버·아이하루가 같은 파일을 쓴다.
 - 개월 수, 알레르기, 이상 반응 기록으로 재료마다 괜찮아요 / 처음 / N개월부터 / 안 돼요 를 정한다. 자료 안에서 시기가 엇갈리면 늦은 쪽, 꿀·통견과·생우유·첨가당은 자료보다 안전 기준을 앞세운다.
+- 주간식단의 이유식(`packages/shared/src/babyfood/plan.ts`)은 AI를 부르지 않고 이유식 자료의 레시피만 쓴다. 시작과 단계는 부모가 누르고, 새 재료는 한 번에 한 가지씩 지켜본 뒤 넘어간다. 근거는 파일 머리말에 적었다.
 - AI(`/suggest` `/recipe` `/adapt` `/ask`)에 `baby: { months, allergies, ok, bad }` 를 보내면 이유식으로 답한다. 이름과 생일은 보내지 않는다. AI가 규칙을 어기면 서버가 같은 표로 걸러 한 번 다시 만들고, 그래도 안 되면 보여 주지 않는다(`apps/worker/src/baby.ts`).
 - 저장 위치는 가족 문서의 `profile.baby`. Firestore 규칙은 바꾸지 않았다.
 

@@ -181,7 +181,8 @@ export function RecipeDetail({ recipe, recipeId, folders, onClose, onEdit, onTog
       </>}
       footer={recipeId
         ? <div className="flex gap-2">
-            <Button variant="secondary" className="min-w-0 flex-1 px-3" onClick={() => setPlanning(true)}>식단에 넣기</Button>
+            {/* 이유식은 새 재료 순서가 있어 식단의 이유식 칸에서 따로 짠다 */}
+            {!isBabyRecipe(recipe.tags) && <Button variant="secondary" className="min-w-0 flex-1 px-3" onClick={() => setPlanning(true)}>식단에 넣기</Button>}
             <Button className="min-w-0 flex-[1.3] px-3" onClick={() => setCooking(true)} disabled={!ready}>요리 시작</Button>
           </div>
         : <Button block onClick={() => setCooking(true)} disabled={!ready}>요리 시작</Button>}>
