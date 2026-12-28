@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { addDoc, collection, deleteDoc, doc, onSnapshot, query, where, writeBatch } from "firebase/firestore";
+import { addDoc, collection, deleteDoc, doc, onSnapshot, query, updateDoc, where, writeBatch } from "firebase/firestore";
 import { MealPlanEntry, addDays, type MealSlot } from "@cook/shared";
 import { getDb } from "../../lib/firebase";
 import { settle } from "../../lib/write";
@@ -50,6 +50,11 @@ export async function addPlanEntries(familyId: string, uid: string, list: NewPla
   for (const e of list) batch.set(doc(col(familyId)), entryData(uid, e));
   for (const id of remove) batch.delete(doc(col(familyId), id));
   await settle(batch.commit());
+}
+
+/** 새 메뉴로 만든 레시피를 그 식단 줄에 잇는다. 이름을 고쳐 저장해도 이어진다. 그사이 지운 줄이면 할 일이 없다 */
+export async function linkPlanRecipe(familyId: string, id: string, recipeId: string, title: string) {
+  try { await updateDoc(doc(col(familyId), id), { recipeId, title }); } catch (e) { console.warn("식단에 레시피를 잇지 못했어요", e); }
 }
 
 export async function removePlanEntry(familyId: string, id: string) {

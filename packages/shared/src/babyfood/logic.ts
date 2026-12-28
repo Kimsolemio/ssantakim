@@ -112,6 +112,16 @@ const NO_TAIL = new Set(["baby_cheese", "bread", "jelly"]);
 
 /** 재료 이름을 표에서 찾는다. 확실하지 않으면 null (모르는 재료) */
 export function findBabyFood(name: string): BabyFood | null {
+  // 같은 이름을 되풀이해 묻는다 (한 주 식단은 날마다 모든 레시피를 본다): 답이 이름만으로 정해지므로 기억해 둔다
+  const hit = FOUND.get(name);
+  if (hit !== undefined) return hit;
+  const f = lookUp(name);
+  if (FOUND.size >= 2000) FOUND.clear();
+  FOUND.set(name, f);
+  return f;
+}
+const FOUND = new Map<string, BabyFood | null>();
+function lookUp(name: string): BabyFood | null {
   const core = withoutAmount(name);
   const n = squash(core);
   if (HONEY_VARIETY.test(name.trim())) return null;

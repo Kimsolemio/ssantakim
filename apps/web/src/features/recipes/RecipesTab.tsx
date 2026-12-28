@@ -28,8 +28,9 @@ import { TabHeader } from "../family/FamilyScreen";
 import { ExpiringPill } from "../fridge/ExpiringPill";
 import { fixRecipeKeysInBackground } from "../../lib/normalize";
 import { loadPending, savePending, clearPending } from "../../lib/drafts";
+import { linkPlanRecipe } from "../plan/usePlan";
 
-type PendingDraft = { id: string; draft: RecipeDraft; note: string | null };
+type PendingDraft = { id: string; draft: RecipeDraft; note: string | null; /** 식단의 새 메뉴에서 왔으면 그 줄 */ planId?: string };
 
 /** 출처가 빠진 초안(예전에 보관된 것 등)은 "AI 생성"으로 채운다. 없으면 편집 화면이 열리지 않는다 */
 const withSource = (d: RecipeDraft): RecipeDraft => (d.source ? d : { ...d, source: { type: "generated" } });
@@ -68,7 +69,7 @@ export function RecipesTab() {
   const { ctx: babyCtx } = useBaby();
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<Filter>({ kind: "all" });
-  const [generating, setGenerating] = useState<false | { dish?: string; notes?: string; auto?: boolean; servings?: number; baby?: boolean }>(false);
+  const [generating, setGenerating] = useState<false | { dish?: string; notes?: string; auto?: boolean; servings?: number; baby?: boolean; planId?: string }>(false);
   const [importing, setImporting] = useState<false | { initial: SharedPayload | null }>(false);
   const [draftNote, setDraftNote] = useState<string | null>(null);
   const { pendingImport, consumeImport, pendingGenerate, consumeGenerate, pendingRecipe, consumeRecipe } = useNav();
@@ -100,14 +101,14 @@ export function RecipesTab() {
   };
   const upsertStored = (entry: PendingDraft) => {
     const cur = loadPending<PendingDraft[]>(pendingName) ?? [];
-    writeStored([entry, ...cur.filter((x) => x.id !== entry.id)].slice(0, MAX_DRAFTS));
+    writeStored([{ ...cur.find((x) => x.id === entry.id), ...entry }, ...cur.filter((x) => x.id !== entry.id)].slice(0, MAX_DRAFTS));
   };
   const removeStored = (id: string) => writeStored((loadPending<PendingDraft[]>(pendingName) ?? []).filter((x) => x.id !== id));
   /** 새 AI 결과: 보관함에 넣고 편집기를 연다 */
-  const setDraft = (raw: RecipeDraft, note: string | null = null) => {
+  const setDraft = (raw: RecipeDraft, note: string | null = null, planId?: string) => {
     const d = withSource(raw);
     const id = crypto.randomUUID();
-    upsertStored({ id, draft: d, note });
+    upsertStored({ id, draft: d, note, ...(planId ? { planId } : {}) });
     setDraftId(id); setDraftState(d);
   };
   const [openId, setOpenId] = useState<string | null>(null);
@@ -224,7 +225,7 @@ export function RecipesTab() {
       {generating && (
         <GenerateSheet profile={family?.profile ?? null} initialDish={generating.dish} initialNotes={generating.notes} initialServings={generating.servings} autoStart={generating.auto} baby={generating.baby ? babyCtx : null}
           onClose={() => setGenerating(false)}
-          onResult={(d) => { setGenerating(false); setDraftNote(null); setDraft(d); }} />
+          onResult={(d) => { setGenerating(false); setDraftNote(null); setDraft(d, null, generating.planId); }} />
       )}
       {importing && (
         <ImportSheet initial={importing.initial} onClose={() => setImporting(false)}
@@ -247,6 +248,8 @@ export function RecipesTab() {
           onClose={() => { setDraftState(null); setDraftId(null); setStored(loadPending<PendingDraft[]>(pendingName) ?? []); }}
           onSave={async (d) => {
             const id = await createRecipe(familyId, user.uid, d, filter.kind === "folder" ? filter.id : null);
+            const planId = stored.find((x) => x.id === draftId)?.planId;
+            if (planId) void linkPlanRecipe(familyId, planId, id, d.title);
             if (draftId) removeStored(draftId);
             setDraftState(null); setDraftId(null); setOpenId(id);
             void fixRecipeKeysInBackground(familyId, id, d);

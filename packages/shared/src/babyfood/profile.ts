@@ -8,8 +8,15 @@ export const TriedFood = z.object({
   /** watching: 지켜보는 중, ok: 괜찮았음, bad: 이상 반응이 있었음 */
   result: z.enum(["watching", "ok", "bad"]),
   note: z.string().max(200).optional(),
+  /** 이상 반응을 적은 날 (예전 기록에는 없다) */
+  badAt: YMD.optional().catch(undefined),
 });
 export type TriedFood = z.infer<typeof TriedFood>;
+/** 결과를 바꾼다. 이상 반응이면 그날을 함께 적어, 며칠 동안 새 재료를 쉬게 한다 */
+export function markTried(t: TriedFood, result: TriedFood["result"], today: string): TriedFood {
+  const { badAt: _, ...rest } = t;
+  return result === "bad" ? { ...rest, result, badAt: today } : { ...rest, result };
+}
 
 /**
  * 기록 한 줄이 깨졌다고 아기 정보 전체(알레르기까지)를 잃지 않게 한 줄씩 읽는다.

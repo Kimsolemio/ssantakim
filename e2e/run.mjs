@@ -504,7 +504,7 @@ if (new Date().getDay() === 0) await mom.getByRole("button", { name: /이번 주
 const planDay = (d) => mom.locator(`[data-testid="plan-day"][data-date="${d}"]`);
 await planDay(todayStr).getByRole("button", { name: /식단 추가$/ }).click();
 await mom.getByTestId("plan-pick").getByRole("button", { name: "알리오올리오", exact: true }).click();
-await mom.getByTestId("toast").getByText(/오늘 저녁에 알리오올리오 넣었어요/).waitFor();
+await mom.getByTestId("toast").getByText(/오늘 저녁에 알리오올리오를 넣었어요/).waitFor();
 await planDay(todayStr).getByTestId("plan-entry").filter({ hasText: "알리오올리오" }).getByText("오늘 저녁").waitFor();
 // 같은 날 점심도: 떡볶이 3인분 (이미 있는 날은 음식을 눌러 하나 더 넣는다)
 await planDay(todayStr).getByTestId("plan-entry").filter({ hasText: "알리오올리오" }).click();

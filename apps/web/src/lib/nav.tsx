@@ -38,7 +38,7 @@ type NavState = {
 };
 export type BabyTab = "today" | "foods" | "recipes" | "guide";
 
-export type GenerateRequest = { dish: string; notes?: string; auto?: boolean; servings?: number; /** 이유식으로 만들기 */ baby?: boolean };
+export type GenerateRequest = { dish: string; notes?: string; auto?: boolean; servings?: number; /** 이유식으로 만들기 */ baby?: boolean; /** 식단의 새 메뉴에서 왔으면 그 줄: 저장한 레시피를 이어 준다 */ planId?: string };
 
 const NavCtx = createContext<NavState | null>(null);
 

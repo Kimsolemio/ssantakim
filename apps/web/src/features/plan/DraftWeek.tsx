@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeftRight } from "lucide-react";
-import { cellKey, byCell, daysUntil, draftWeek, plannable, provisionalKey, type MealSlot, type MenuSuggestion, type PlanCell, type WeekOptions } from "@cook/shared";
+import { cellKey, byCell, daysUntil, draftWeek, fridgeLeftFor, pickableCount, provisionalKey, type MealSlot, type MenuSuggestion, type PlanCell, type WeekOptions } from "@cook/shared";
 import { AiNotice } from "../../components/AiNotice";
 import { Sheet } from "../../components/Sheet";
 import { AiProgress } from "../../components/ui/Ai";
@@ -49,6 +49,10 @@ export function DraftWeekSheet({ days, taken, ahead, find, recipes, fridge, stap
   const [rejected, setRejected] = useState<Record<string, string[]>>({});
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  /** AI에게 물어봤는가 (빈 날이 남았을 때 까닭을 맞게 적으려고) */
+  const [asked, setAsked] = useState(false);
+  /** 저장하는 동안에는 방금 넣은 줄이 "그사이 정해졌어요"로 보이지 않게 누르기 전 것을 본다 */
+  const [frozen, setFrozen] = useState<PlanDoc[] | null>(null);
   const abort = useRef<AbortController | null>(null);
   useEffect(() => () => abort.current?.abort(), []);
 
@@ -58,10 +62,7 @@ export function DraftWeekSheet({ days, taken, ahead, find, recipes, fridge, stap
     servings, staples, today, dislikes: profile?.dislikes ?? [],
     planned: ahead.flatMap((e) => { const recipe = find(e); return recipe ? [{ date: e.date, slot: e.slot, recipe, servings: e.servings }] : []; }),
   }), [servings, staples, today, profile, ahead, find]);
-  const usable = useMemo(() => {
-    const used = new Set(opts.planned?.map((p) => p.recipe.id));
-    return recipes.filter((r) => !used.has(r.id) && plannable(r, opts.dislikes)).length;
-  }, [recipes, opts]);
+  const usable = useMemo(() => pickableCount(recipes, opts), [recipes, opts]);
   const short = Math.max(0, cells.length - usable);
   const askAi = mix && workerConfigured && short > 0;
 
@@ -71,18 +72,24 @@ export function DraftWeekSheet({ days, taken, ahead, find, recipes, fridge, stap
     const next: Record<string, Assigned> = Object.fromEntries(first.map((x) => [cellKey(x), x.recipe ? { recipeId: x.recipe.id } : null]));
     const empty = first.filter((x) => !x.recipe);
     let got: MenuSuggestion[] = [];
+    setAsked(askAi && empty.length > 0);
     if (askAi && empty.length) {
       setBusy(true);
       abort.current = new AbortController();
       try {
-        const items = fridge.map((f) => ({ f, d: daysUntil(f.expiresAt) })).filter((x) => x.d == null || x.d >= 0).sort((a, b) => (a.d ?? 9999) - (b.d ?? 9999)).slice(0, 200)
+        // 저장한 레시피가 이미 쓰기로 한 것과, 비어 있는 첫날 전에 기한이 지나는 것은 빼고 묻는다
+        const meals = [...(opts.planned ?? []), ...first.flatMap((x) => (x.recipe ? [{ recipe: x.recipe, servings }] : []))];
+        const left = fridgeLeftFor(empty[0].date, meals, fridge, opts).map((f) => ({ f, d: daysUntil(f.expiresAt) })).sort((a, b) => (a.d ?? 9999) - (b.d ?? 9999));
+        const items = left.slice(0, 200)
           .map(({ f, d }) => ({ name: f.name, qty: f.qty, unit: f.unit, daysLeft: d, estimated: f.expiresEstimated === true, location: f.location }));
         const titles = [...first.flatMap((x) => (x.recipe ? [x.recipe.title] : [])), ...ahead.map((e) => e.title)].slice(0, 30);
         const r = await callWorker<{ suggestions: MenuSuggestion[] }>("/suggest", {
           items, servings, profile, avoid: titles, recent: [], mood: "한 주 식단: 서로 다른 재료와 조리법으로", count: Math.min(MAX_IDEAS, empty.length + 1),
         }, abort.current.signal);
         const known = new Set(titles.map(provisionalKey));
-        got = r.suggestions.filter((s) => !known.has(provisionalKey(s.title)));
+        // 기한이 먼저 오는 재료를 쓰는 메뉴를 앞날에
+        const due = (s: MenuSuggestion) => Math.min(9999, ...left.flatMap(({ f, d }) => (d != null && s.uses.includes(f.name) ? [d] : [])));
+        got = r.suggestions.filter((s) => !known.has(provisionalKey(s.title))).sort((a, b) => due(a) - due(b));
         empty.forEach((c, i) => { if (got[i]) next[cellKey(c)] = { idea: got[i] }; });
       } catch (e) {
         if (abort.current?.signal.aborted) { setBusy(false); return; }
@@ -95,13 +102,18 @@ export function DraftWeekSheet({ days, taken, ahead, find, recipes, fridge, stap
 
   // 지금 고른 대로 다시 셈한다 (앞날에 쓴 재료를 빼고 살 것을 적으려고)
   const order = useMemo(() => (picks ? Object.keys(picks).map((k) => { const [date, s] = k.split("|"); return { date, slot: s as MealSlot }; }).sort(byCell) : []), [picks]);
-  const fixedOf = (p: Record<string, Assigned>, except?: string) => Object.fromEntries(Object.entries(p).flatMap(([k, a]) => (a && "recipeId" in a && k !== except ? [[k, a.recipeId]] : [])));
+  // 짜 놓고 보는 사이 다른 가족이 채운 칸과 자정을 넘겨 지난 날은 넣지 않는다 (두 번 들어가거나 어제 식단이 생기지 않게)
+  const goneBy = useMemo(() => new Map<string, string>(order.flatMap((c): [string, string][] => {
+    const e = (frozen ?? taken).find((x) => x.date === c.date && x.slot === c.slot);
+    return e ? [[cellKey(c), `그사이 정해졌어요 · ${find(e)?.title ?? e.title}`]] : c.date < today ? [[cellKey(c), "지난 날이라 넣지 않아요"]] : [];
+  })), [order, frozen, taken, find, today]);
+  const fixedOf = (p: Record<string, Assigned>, except?: string) => Object.fromEntries(Object.entries(p).flatMap(([k, a]) => (a && "recipeId" in a && k !== except && !goneBy.has(k) ? [[k, a.recipeId]] : [])));
   const shown = useMemo(() => {
     if (!picks) return [];
     const fixed = fixedOf(picks);
     const calc = new Map(draftWeek(order.filter((c) => fixed[cellKey(c)]), recipes, fridge, { ...opts, fixed }).map((x) => [cellKey(x), x]));
-    return order.map((c) => ({ c, key: cellKey(c), a: picks[cellKey(c)], row: calc.get(cellKey(c)) }));
-  }, [picks, order, recipes, fridge, opts]);
+    return order.map((c) => ({ c, key: cellKey(c), a: goneBy.has(cellKey(c)) ? null : picks[cellKey(c)], row: calc.get(cellKey(c)), gone: goneBy.get(cellKey(c)) }));
+  }, [picks, order, recipes, fridge, opts, goneBy]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** 그 날만 다른 것으로: 저장한 레시피에서 다음 것, 없으면 받아 둔 새 메뉴, 한 바퀴 돌면 처음부터 */
   const swap = (key: string) => {
@@ -132,8 +144,8 @@ export function DraftWeekSheet({ days, taken, ahead, find, recipes, fridge, stap
       const r = recipes.find((x) => x.id === a.recipeId);
       return r ? [{ ...c, recipeId: r.id, title: r.title, servings }] : [];
     });
-    setBusy(true); setErr(null);
-    try { await onSave(list); } catch (e) { setErr(writeErrorMessage(e)); setBusy(false); }
+    setBusy(true); setErr(null); setFrozen(taken);
+    try { await onSave(list); } catch (e) { setErr(writeErrorMessage(e)); setBusy(false); setFrozen(null); }
   };
 
   if (picks) {
@@ -147,7 +159,7 @@ export function DraftWeekSheet({ days, taken, ahead, find, recipes, fridge, stap
         </>}>
         <p className="px-5 pb-3 text-caption text-ink-3">마음에 안 드는 날은 오른쪽 단추로 바꿔요</p>
         <ul className="border-y border-line">
-          {shown.map(({ c, key, a, row }) => {
+          {shown.map(({ c, key, a, row, gone }) => {
             const recipe = a && "recipeId" in a ? recipes.find((r) => r.id === a.recipeId) : undefined;
             const idea = a && "idea" in a ? a.idea : undefined;
             const title = recipe?.title ?? idea?.title;
@@ -162,8 +174,8 @@ export function DraftWeekSheet({ days, taken, ahead, find, recipes, fridge, stap
                     {recipe ? <EntryThumb recipe={recipe} title={title} /> : <MealThumb emoji={ideaEmoji(idea!)} title={title} />}
                     <span className="min-w-0 flex-1"><span className="block truncate text-body font-semibold text-ink">{title}</span>
                       <span className={`mt-0.5 block truncate text-caption ${!idea && !buy ? "text-success" : "text-ink-3"}`}>{sub}</span></span>
-                  </> : <span className="min-w-0 flex-1 text-callout text-ink-3">비워 둘게요 · 저장한 레시피가 모자라요</span>}
-                  <IconButton aria-label={`${weekdayName(c.date)} 다른 메뉴로`} disabled={busy} onClick={() => swap(key)}><ArrowLeftRight size={20} className="text-accent" /></IconButton>
+                  </> : <span className="min-w-0 flex-1 text-callout text-ink-3">{gone ?? `비워 둘게요 · ${asked ? "어울리는 새 메뉴를 더 받지 못했어요" : "저장한 레시피가 모자라요"}`}</span>}
+                  {!gone && <IconButton aria-label={`${weekdayName(c.date)} 다른 메뉴로`} disabled={busy} onClick={() => swap(key)}><ArrowLeftRight size={20} className="text-accent" /></IconButton>}
                 </div>
               </DayRow>
             );
@@ -174,7 +186,7 @@ export function DraftWeekSheet({ days, taken, ahead, find, recipes, fridge, stap
   }
 
   return (
-    <Sheet title="한 주 식단 짜기" onClose={onClose} testId="plan-setup"
+    <Sheet title="한 주 식단 짜기" onClose={onClose} testId="plan-setup" confirmClose={busy ? "메뉴를 고르는 중이에요. 그만둘까요? (이미 쓴 AI 사용량은 돌아오지 않을 수 있어요)" : null}
       footer={busy ? <AiProgress size="sm" messages={["냉장고를 둘러보는 중…", "새 메뉴를 고르는 중…"]} onCancel={() => abort.current?.abort()} /> : <>
         {askAi && <AiNotice what="냉장고 목록과 가족 취향" kind="fridge" className="mb-3" />}
         <Button block ai={askAi} disabled={cells.length === 0 || (usable === 0 && !askAi)} onClick={() => void build()}>{cells.length === 0 ? "먹을 날을 골라 주세요" : usable === 0 && !askAi ? "저장한 레시피가 없어요" : `${cells.length}일 ${slot} 짜기`}</Button>

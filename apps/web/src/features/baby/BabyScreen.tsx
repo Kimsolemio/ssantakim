@@ -3,7 +3,7 @@ import { Baby, ChevronRight, CircleAlert, ExternalLink, Settings2, ShoppingBaske
 import {
   ALLERGENS, BABY_FOODS, BABY_RECIPES, BABY_STAGES, EMERGENCY, FOOD_CAUTIONS, FREEZE_DAYS, KIND_LABEL, MEASURES, MEASURE_TIPS, PREP, PRINCIPLES,
   REACTION_SIGNS, READY_CHECKS, REVIEW_NOTES, SAFETY, SEASONINGS, SOUP_TIPS, STORAGE,
-  amountOf, babyRecipeDraft, babyRecipeReady, checkBabyFood, checkBabyRecipe, daysBetween, daysUntil, findBabyFood, formatAmount, guessFood, localDate, matchIngredients, monthDay,
+  amountOf, babyRecipeDraft, babyRecipeReady, checkBabyFood, checkBabyRecipe, daysBetween, daysUntil, findBabyFood, formatAmount, guessFood, localDate, markTried, matchIngredients, monthDay,
   provisionalKey, rankRecipesByFridge, watchDays,
   type BabyContext, type BabyFood, type BabyProfile, type BabyRecipe, type BabyRecipeKind, type BabyStatus, type BabyVerdict, type MenuSuggestion, type TriedFood,
 } from "@cook/shared";
@@ -113,7 +113,7 @@ function TodayPane({ baby, months, ctx, onClose, goFoods }: PaneProps & { onClos
   }, [fridge, baby.tried, ctx]);
   const say = (e: unknown) => toast.show(`저장하지 못했어요: ${writeErrorMessage(e)}`, { kind: "error" });
   const mark = (id: string, t: TriedFood, result: TriedFood["result"]) => {
-    void settle(setTried(id, { ...t, result })).then(() => {
+    void settle(setTried(id, markTried(t, result, today))).then(() => {
       if (result === "bad") toast.show(`${josa(t.name, "을/를")} 막아 뒀어요. ${EMERGENCY}`, { kind: "error" });
       else toast.show(`${t.name} 기록했어요`, { kind: "done" });
     }).catch(say);
@@ -356,8 +356,8 @@ function FoodSheet({ food, baby, ctx, months, onClose }: PaneProps & { food: Bab
     <Sheet title={food.name} testId="food-sheet" onClose={onClose} footer={
       t ? (
         <div className="flex gap-2">
-          {t.result !== "ok" && <Button size="md" variant="secondary" className="flex-1 px-2" onClick={() => save({ ...t, result: "ok" }, "괜찮았다고 적었어요")}>괜찮았어요</Button>}
-          {t.result !== "bad" && <Button size="md" variant="destructive" className="flex-1 px-2" onClick={() => save({ ...t, result: "bad" }, "앞으로 막아 둘게요")}>이상 반응</Button>}
+          {t.result !== "ok" && <Button size="md" variant="secondary" className="flex-1 px-2" onClick={() => save(markTried(t, "ok", today), "괜찮았다고 적었어요")}>괜찮았어요</Button>}
+          {t.result !== "bad" && <Button size="md" variant="destructive" className="flex-1 px-2" onClick={() => save(markTried(t, "bad", today), "앞으로 막아 둘게요")}>이상 반응</Button>}
           <Button size="md" variant="ghost" className="px-3" onClick={() => save(null, "기록을 지웠어요")}>기록 지우기</Button>
         </div>
       ) : canStart ? (

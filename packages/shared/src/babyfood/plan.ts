@@ -8,14 +8,17 @@
  * - 개월 수, 알레르기, 이상 반응, 간·당·날것은 logic.ts 의 판정을 그대로 쓴다 (꿀은 돌 전 금지: 질병관리청, CDC)
  * - 만 6개월이 지나면 쌀 다음에 고기를 먼저 시작하고, 괜찮았던 고기를 날마다 넣는다. 고기가 없는 메뉴에는 고기 10g을 곁들인다(withMeat).
  *   근거: WHO 6~23개월 보충식 지침 권고 4a(고기·생선·달걀을 매일), HealthLinkBC(철분이 든 음식 하루 2번 이상), 질병관리청(살코기·달걀노른자를 규칙적으로)
+ * - 빼도 되는(선택) 재료라도 알레르기·이상 반응이 있거나 아직 이르면 그 메뉴는 짜지 않는다 (만드는 법에 그 재료가 그대로 적혀 있다)
+ * - 이상 반응을 적으면 닷새 동안 새 재료를 시작하지 않고, 그 재료와 같은 알레르기 성분이거나 같은 갈래(고기·생선·조개·콩견과)인 새 재료는 앱이 먼저 권하지 않는다
  * - 단계는 부모가 고른다. 앱이 저절로 넘기지 않는다
  */
 import { addDays } from "../keys";
 import { sameFood } from "../matching";
 import type { FridgeItem } from "../schemas";
+import type { BabyFood } from "./foods";
 import { babyContext, babyFoodById, babyRecipeReady, checkBabyRecipe, daysBetween, findBabyFood, watchDays } from "./logic";
 import type { StageId } from "./guide";
-import type { BabyProfile } from "./profile";
+import type { BabyContext, BabyProfile } from "./profile";
 import { BABY_RECIPES, MEAT_GRUELS, type BabyRecipe, type BabyRecipeKind } from "./recipes";
 
 /** 지금 단계 것을 먼저, 없으면 앞 단계 것. 후기부터는 미음으로 돌아가지 않는다 (9개월을 넘겨 덩어리진 음식을 미루지 않는다: 토론토 공중보건 안내) */
@@ -38,10 +41,15 @@ const MEAT: Record<string, { name: string; from: BabyRecipe; prep: string }> = O
 function withMeat(r: BabyRecipe, meat: string): BabyRecipe | undefined {
   const m = MEAT[meat];
   if (!m) return undefined;
-  const add = m.from.ingredients.find((x) => findBabyFood(x.name)?.id === meat)!;
+  // 후기·완료기에는 으깨지 않는다 (손질표: 후기 3mm, 완료기 5mm)
+  const big = r.kind === "late" ? "3mm로 다져요" : r.kind === "done" ? "5mm로 썰어요" : null;
+  const found = m.from.ingredients.find((x) => findBabyFood(x.name)?.id === meat)!;
+  const add = big ? { ...found, name: found.name.replace(/^간 /, "") } : found;
+  const dish = /(미음|죽|밥)$/.exec(r.title)?.[1] ?? "죽";
   return {
     ...r, id: `${r.id}+${meat}`, title: `${m.name} ${r.title}`, ingredients: [...r.ingredients, add],
-    steps: [...r.steps, m.prep, `다 된 ${r.kind === "early" ? "미음" : "죽"}에 으깬 ${m.name}를 넣고, 고기가 속까지 익도록 한 번 더 푹 끓여요.`],
+    steps: [...r.steps, big ? `${topic(add.name)} 기름기 없는 살코기로, 끓는 물에 속까지 익혀 ${big}.` : m.prep,
+      dish === "밥" ? `다 된 밥에 ${m.name}를 섞고, 고기가 속까지 익도록 뚜껑을 덮고 한 번 더 익혀요.` : `다 된 ${dish}에 ${big ? "" : "으깬 "}${m.name}를 넣고, 고기가 속까지 익도록 한 번 더 푹 끓여요.`],
     tip: [`${m.name}는 먼저 따로 먹여 보고 괜찮았을 때 곁들여요. 철분을 채우려고 넣었어요.`, r.tip].filter(Boolean).join(" "),
   };
 }
@@ -50,6 +58,11 @@ export function babyRecipeById(id: string | undefined): BabyRecipe | undefined {
   const [base, meat] = id.split("+");
   const r = RECIPES.find((x) => x.id === base);
   return r && meat ? withMeat(r, meat) : r;
+}
+/** 보여 줄 때: 후기·완료기에 먹여 본 재료가 적어 미음 레시피를 쓰는 날은 되직하게 만들라고 덧붙인다 */
+export function forStage(r: BabyRecipe, stage: StageId): BabyRecipe {
+  if (r.kind !== "early" || (stage !== "late" && stage !== "done")) return r;
+  return { ...r, tip: ["지금 단계에는 체에 거르지 말고, 쌀알과 건더기를 조금 남겨 되직하게 만들어요.", r.tip].filter(Boolean).join(" ") };
 }
 /** 지금 단계 (부모가 고른 것, 안 골랐으면 초기) */
 export const babyStage = (p: BabyProfile): StageId => p.stage ?? "early";
@@ -65,7 +78,12 @@ export type BabyDay = {
   swappable: boolean;
 };
 type Watch = { id: string; from: string; of: number };
-type State = { ok: Set<string>; watch: Watch | null; unresolved: string | null };
+type State = { ok: Set<string>; watch: Watch | null; unresolved: string | null; /** 이상 반응 뒤 새 재료를 쉬는 마지막 날의 다음 날 */ quiet: { until: string; name: string } | null; bad: BabyFood[] };
+/** 이상 반응 뒤 새 재료를 쉬는 날 수 (새 재료 간격 3~5일의 긴 쪽) */
+const QUIET_DAYS = 5;
+const KIN_GROUPS: BabyFood["group"][] = ["육류", "생선류", "조개류", "콩·견과류"];
+/** 반응이 있던 재료와 가까운 재료인가 */
+const kin = (bad: BabyFood, f: BabyFood) => bad.allergens.some((a) => f.allergens.includes(a)) || (bad.group === f.group && KIN_GROUPS.includes(f.group));
 
 /** 이유식을 짤 수 있는 첫날. 시작을 누르기 전이거나 만 4개월 전이면 null */
 export function babyPlanFrom(p: BabyProfile, today: string): string | null {
@@ -74,15 +92,22 @@ export function babyPlanFrom(p: BabyProfile, today: string): string | null {
   return babyContext(p, from).months >= STAGE_FROM.early ? from : null;
 }
 
+/** 지켜보는 중인 재료들, 늦게 끝나는 것부터 */
+function watchingNow(p: BabyProfile): Watch[] {
+  return Object.entries(p.tried).filter(([, t]) => t.result === "watching")
+    .map(([id, t]) => ({ id, from: t.firstAt, of: watchDays(babyFoodById(id) ?? null, p.startedAt, t.firstAt, p.birth) }))
+    .sort((a, b) => addDays(b.from, b.of).localeCompare(addDays(a.from, a.of)) || b.from.localeCompare(a.from));
+}
 function begin(p: BabyProfile, today: string): State {
   const ok = new Set(Object.entries(p.tried).filter(([, t]) => t.result === "ok").map(([id]) => id));
-  const watching = Object.entries(p.tried).filter(([, t]) => t.result === "watching").sort((a, b) => b[1].firstAt.localeCompare(a[1].firstAt));
-  const [id, t] = watching[0] ?? [];
-  // 여러 가지를 한꺼번에 지켜보는 중이면 가장 늦게 시작한 것이 끝날 때까지 기다린다. 나머지도 아직 괜찮다고 보지 않는다
-  if (!id || !t) return { ok, watch: null, unresolved: null };
-  const of = watchDays(babyFoodById(id) ?? null, p.startedAt, t.firstAt, p.birth);
+  const bads = Object.entries(p.tried).filter(([, t]) => t.result === "bad");
+  const last = bads.map(([, t]) => ({ until: addDays(t.badAt ?? t.firstAt, QUIET_DAYS), name: t.name })).sort((a, b) => b.until.localeCompare(a.until))[0];
+  const base = { ok, quiet: last && last.until > today ? last : null, bad: bads.flatMap(([id]) => babyFoodById(id) ?? []) };
+  // 여러 가지를 한꺼번에 지켜보는 중이면 가장 늦게 끝나는 것까지 기다린다. 나머지도 아직 괜찮다고 보지 않는다
+  const watch = watchingNow(p)[0];
+  if (!watch) return { ...base, watch: null, unresolved: null };
   // 지켜볼 날이 다 지났는데 "괜찮았어요"를 아직 안 눌렀으면 오늘은 새 재료를 시작하지 않는다
-  return { ok, watch: { id, from: t.firstAt, of }, unresolved: daysBetween(t.firstAt, today) >= of ? id : null };
+  return { ...base, watch, unresolved: daysBetween(watch.from, today) >= watch.of ? watch.id : null };
 }
 /** 그날이 되었을 때: 지켜보는 날이 지났으면 괜찮았다고 보고 넘어간다 (오늘 이미 지난 것은 표시를 기다린다) */
 function advance(s: State, date: string, today: string, p: BabyProfile): State {
@@ -90,18 +115,21 @@ function advance(s: State, date: string, today: string, p: BabyProfile): State {
   if (s.watch && babyContext(p, date).months >= 6) s = { ...s, watch: { ...s.watch, of: Math.min(s.watch.of, watchDays(babyFoodById(s.watch.id) ?? null, p.startedAt, date, p.birth)) } };
   if (!s.watch || daysBetween(s.watch.from, date) < s.watch.of) return s;
   if (s.unresolved && date <= today) return s;
-  return { ok: new Set([...s.ok, s.watch.id]), watch: null, unresolved: null };
+  return { ...s, ok: new Set([...s.ok, s.watch.id]), watch: null, unresolved: null };
 }
 
 /** 받침에 따라 은/는 */
 const topic = (w: string) => { const c = w.charCodeAt(w.length - 1) - 0xac00; return `${w}${c >= 0 && c < 11172 && c % 28 ? "은" : "는"}`; };
 
 type Judge = { ok: true; fresh: string | null } | { ok: false; why: string };
+/** 그날의 월령과 그때까지 괜찮았던 재료 (레시피마다 다시 셈하지 않게 하루에 한 번만) */
+const ctxOn = (date: string, p: BabyProfile, s: State): BabyContext => ({ ...babyContext(p, date), ok: [...s.ok] });
 /** 이 레시피를 그날 줘도 되는가 */
-function judge(r: BabyRecipe, date: string, p: BabyProfile, s: State): Judge {
-  const ctx = { ...babyContext(p, date), ok: [...s.ok] };
+function judge(r: BabyRecipe, date: string, ctx: BabyContext, s: State): Judge {
   const c = checkBabyRecipe(r, ctx);
-  if (c.blockers[0]) return { ok: false, why: `${c.blockers[0].name}: ${c.blockers[0].verdict.label}` };
+  // 빼도 되는 재료(skip)도 막는다: 식단에는 "빼고 만들라"는 말이 보이지 않고, 만드는 법에는 넣으라고 적혀 있다
+  const no = c.blockers[0] ?? c.skip.find((x) => x.verdict.status === "stop") ?? c.skip[0];
+  if (no) return { ok: false, why: `${no.name}: ${no.verdict.label}` };
   if (!babyRecipeReady(c, ctx.months)) return { ok: false, why: `${c.from}개월부터 먹여요` };
   if (c.limit[0]) return { ok: false, why: `${c.limit[0].name}: ${c.limit[0].verdict.label}` };
   if (c.unknown[0]) return { ok: false, why: `${c.unknown[0]}: 이유식 자료에 없는 재료` };
@@ -111,6 +139,9 @@ function judge(r: BabyRecipe, date: string, p: BabyProfile, s: State): Judge {
   if (fresh.length > 1) return { ok: false, why: `처음 먹이는 재료가 ${fresh.length}가지예요 (${fresh.map((f) => f.name).join(", ")})` };
   // 첫 이유식은 쌀미음: 쌀을 먹어 보기 전에 다른 재료부터 시작하지 않는다
   if (!s.ok.has("rice") && fresh[0].id !== "rice") return { ok: false, why: "쌀미음을 먼저 먹여요" };
+  const f = babyFoodById(fresh[0].id), near = f && s.bad.find((b) => kin(b, f));
+  if (near) return { ok: false, why: `${near.name}에 반응이 있었어요. ${topic(fresh[0].name)} 진료에서 물어본 뒤에` };
+  if (s.quiet && date < s.quiet.until) return { ok: false, why: `${s.quiet.name}에 반응이 있었어요. 새 재료는 며칠 쉬어요` };
   return { ok: true, fresh: fresh[0].id };
 }
 function start(s: State, id: string, date: string, p: BabyProfile): State {
@@ -124,7 +155,8 @@ const hasAnimal = (r: BabyRecipe) => r.ingredients.some((i) => {
 const baseId = (r: BabyRecipe) => r.id.split("+")[0];
 const order = (r: BabyRecipe) => RECIPES.findIndex((x) => x.id === baseId(r));
 const hasRice = (r: BabyRecipe) => r.ingredients.some((i) => /쌀|밥/.test(i.name));
-const has = (r: BabyRecipe, id: string, p: BabyProfile, date: string) => checkBabyRecipe(r, { ...babyContext(p, date), ok: [] }).fresh.some((f) => f.id === id);
+/** 그 재료가 들었는가 (빼도 되는 것과 우려서 건지는 것도 센다) */
+const has = (r: BabyRecipe, id: string) => r.ingredients.some((i) => findBabyFood(i.name)?.id === id);
 
 type FridgeLike = Pick<FridgeItem, "name" | "key">;
 export type BabyWeekOptions = {
@@ -142,7 +174,9 @@ export function draftBabyWeek(p: BabyProfile, dates: string[], o: BabyWeekOption
   if (!first) return [];
   const kinds = KINDS[babyStage(p)];
   const pool = RECIPES.filter((r) => kinds.includes(r.kind));
-  const meatStart = MEAT_GRUELS.filter((r) => !pool.includes(r)); // 후기에도 고기를 처음 먹일 때만
+  const meatStart = MEAT_GRUELS.filter((r) => !pool.includes(r)); // 후기에도 고기를 처음 먹이고 지켜볼 때만
+  // 후기·완료기 레시피는 재료가 여러 가지라, 먹여 본 것이 적으면 하나도 못 고른다. 그런 날에만 한 가지씩 든 미음으로 이어 간다 (비워 두면 새 재료도 늘지 않는다)
+  const thin = BABY_RECIPES.filter((r) => r.kind === "early" && !kinds.includes("early"));
   const planned = new Map((o.planned ?? []).filter((x) => x.date >= first).map((x) => [x.date, babyRecipeById(x.babyId)]));
   const want = new Set(dates.filter((d) => d >= first && !planned.has(d)));
   const all = [...want, ...planned.keys()].sort();
@@ -155,20 +189,27 @@ export function draftBabyWeek(p: BabyProfile, dates: string[], o: BabyWeekOption
     s = advance(s, date, o.today, p);
     if (!want.has(date)) {
       const r = planned.get(date);
-      const j = r && judge(r, date, p, s);
+      const j = r && judge(r, date, ctxOn(date, p, s), s);
       if (r && j?.ok) { if (j.fresh) s = start(s, j.fresh, date, p); last.set(baseId(r), n); }
       continue;
     }
-    const months = babyContext(p, date).months;
-    const needIron = months >= 6 && !IRON.some((x) => s.ok.has(x)) && !(s.watch && IRON.includes(s.watch.id));
+    const ctx = ctxOn(date, p, s), { months } = ctx;
+    const watchIron = !!s.watch && IRON.includes(s.watch.id);
+    const needIron = months >= 6 && !watchIron && !IRON.some((x) => s.ok.has(x));
     // 고기를 먹기 시작한 뒤에는 날마다: 고기·생선·달걀이 없는 메뉴에는 괜찮았던 고기를 곁들인다
     const meats = months >= 6 ? IRON.filter((x) => s.ok.has(x)) : [];
-    const day = meats.length ? pool.flatMap((r) => (hasAnimal(r) ? [r] : hasRice(r) && r.id !== "rice-gruel" ? meats.flatMap((m) => withMeat(r, m) ?? []) : [])) : needIron ? [...pool, ...meatStart] : pool;
-    const options = day.flatMap((r) => {
-      const j = judge(r, date, p, s);
+    const meaty = (list: BabyRecipe[]) => list.flatMap((r) => (hasAnimal(r) ? [r] : hasRice(r) && r.id !== "rice-gruel" ? meats.flatMap((m) => withMeat(r, m) ?? []) : []));
+    // 앞의 것에서 고를 수 없을 때만 다음 것
+    const tiers = [
+      ...(meats.length ? [() => meaty(pool), () => [...meaty(thin), ...meatStart]] : []),
+      () => (needIron || watchIron ? [...pool, ...meatStart] : pool),
+      () => [...pool, ...meatStart, ...thin],
+    ];
+    const score = (r: BabyRecipe) => {
+      const j = judge(r, date, ctx, s);
       if (!j.ok) return [];
       let score = inFridge(r) * 6 - Math.max(0, kinds.indexOf(r.kind)) * 12;
-      if (s.watch) score += has(r, s.watch.id, p, date) ? 60 : 0; // 지켜보는 재료는 그동안 계속 먹인다
+      if (s.watch) score += has(r, s.watch.id) ? 60 : 0; // 지켜보는 재료는 그동안 계속 먹인다
       else if (j.fresh) {
         const f = babyFoodById(j.fresh)!;
         // 새 재료 시작: 철분이 먼저, 그다음 알레르기를 잘 일으키지 않는 채소, 이른 개월 수부터
@@ -178,10 +219,17 @@ export function draftBabyWeek(p: BabyProfile, dates: string[], o: BabyWeekOption
       const gap = last.has(baseId(r)) ? n - last.get(baseId(r))! : 99;
       score -= gap === 1 ? 40 : gap === 2 ? 25 : gap <= 4 ? 15 : gap <= 7 ? 8 : 0;
       return [{ r, fresh: j.fresh, score }];
-    }).sort((a, b) => b.score - a.score || order(a.r) - order(b.r));
-    // 지켜보는 재료가 든 것이 있으면 그 안에서만 고른다
-    const watching = s.watch ? options.filter((x) => has(x.r, s.watch!.id, p, date)) : [];
-    const list = watching.length ? watching : options;
+    };
+    type Option = ReturnType<typeof score>[number];
+    let list: Option[] = [];
+    for (const tier of tiers) {
+      const options = tier().flatMap(score).sort((a, b) => b.score - a.score || order(a.r) - order(b.r));
+      // 지켜보는 재료가 든 것이 있으면 그 안에서만 고른다. 없으면 다음 것에서 찾아본다
+      const watching = s.watch ? options.filter((x) => has(x.r, s.watch!.id)) : [];
+      if (watching.length) { list = watching; break; }
+      if (!list.length) list = options;
+      if (list.length && !s.watch) break;
+    }
     const no = new Set(o.rejected?.[date] ?? []);
     const pick = list.find((x) => !no.has(x.r.id)) ?? list[0];
     if (!pick) continue;
@@ -207,30 +255,34 @@ export type BabyPlanNote = Pick<BabyDay, "fresh" | "watch"> & { /** 지금 기�
  */
 export function reviewBabyWeek(p: BabyProfile, entries: { date: string; babyId?: string }[], today: string): Map<string, BabyPlanNote> {
   const out = new Map<string, BabyPlanNote>();
+  // 같은 날에 두 줄이 있으면(가족 둘이 함께 짰을 때) 안 되는 쪽의 이유를 남긴다
+  const put = (date: string, n: BabyPlanNote) => { if (!out.get(date)?.stop) out.set(date, n); };
   const first = babyPlanFrom(p, today);
   let s = begin(p, today);
   for (const e of [...entries].filter((x) => x.date >= today).sort((a, b) => a.date.localeCompare(b.date))) {
     const none = { fresh: null, watch: null };
-    if (!first || e.date < first) { out.set(e.date, { ...none, stop: p.startedAt ? "아직 시작할 때가 아니에요" : "이유식을 시작하면 보여요" }); continue; }
+    if (!first || e.date < first) { put(e.date, { ...none, stop: p.startedAt ? "아직 시작할 때가 아니에요" : "이유식을 시작하면 보여요" }); continue; }
     s = advance(s, e.date, today, p);
     const r = babyRecipeById(e.babyId);
-    if (!r) { out.set(e.date, { ...none, stop: "이유식 표에 없는 메뉴예요" }); continue; }
-    const j = judge(r, e.date, p, s);
-    if (!j.ok) { out.set(e.date, { ...none, stop: j.why }); continue; }
+    if (!r) { put(e.date, { ...none, stop: "이유식 표에 없는 메뉴예요" }); continue; }
+    const j = judge(r, e.date, ctxOn(e.date, p, s), s);
+    if (!j.ok) { put(e.date, { ...none, stop: j.why }); continue; }
     if (j.fresh) s = start(s, j.fresh, e.date, p);
-    out.set(e.date, { ...tell(j.fresh, s, e.date), stop: null });
+    put(e.date, { ...tell(j.fresh, s, e.date), stop: null });
   }
   return out;
 }
 
 /** 먹여 본 재료 기록이 적어 같은 메뉴만 되풀이되는가 (초기에는 원래 그렇다) */
 export function babyWeekMonotone(p: BabyProfile, days: { recipe: BabyRecipe }[]): boolean {
-  return babyStage(p) !== "early" && days.length >= 5 && new Set(days.map((d) => baseId(d.recipe))).size <= 2;
+  const stage = babyStage(p);
+  if ((stage === "late" || stage === "done") && days.some((d) => d.recipe.kind === "early" && !MEAT_GRUELS.some((m) => m.id === baseId(d.recipe)))) return true;
+  return stage !== "early" && days.length >= 5 && new Set(days.map((d) => baseId(d.recipe))).size <= 2;
 }
 /** 지켜볼 날이 지났는데 괜찮았는지 아직 표시하지 않은 재료 */
 export function babyToConfirm(p: BabyProfile, today: string): string | null {
-  const id = begin(p, today).unresolved;
-  return id ? babyFoodById(id)?.name ?? null : null;
+  const w = watchingNow(p).reverse().find((x) => daysBetween(x.from, today) >= x.of);
+  return w ? babyFoodById(w.id)?.name ?? p.tried[w.id].name : null;
 }
 /**
  * 만 6개월이 지났고 쌀을 먹어 봤는데 고기·생선·달걀이 없는 날이 있는가.

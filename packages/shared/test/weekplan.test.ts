@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BabyProfile, MealPlanEntry, addDays, babyPlanFrom, babyRecipeById, babyShoppingRecipe, babyToConfirm, babyIronGap, babyWeekMonotone, monthDay, draftBabyWeek, draftWeek, needsAsRecipe, planShopping, combinePlanIngredients, plannable, provisionalKey, reviewBabyWeek, weekDays, type Ingredient, type Recipe } from "../src";
+import { ALLERGENS, BABY_FOODS, BabyProfile, MealPlanEntry, addDays, babyContext, findBabyFood, forStage, markTried, babyPlanFrom, babyRecipeById, babyShoppingRecipe, babyToConfirm, babyIronGap, babyWeekMonotone, monthDay, draftBabyWeek, draftWeek, needsAsRecipe, planShopping, combinePlanIngredients, plannable, pickableCount, fridgeLeftFor, provisionalKey, reviewBabyWeek, weekDays, type Ingredient, type Recipe } from "../src";
 
 const T = "2026-12-28"; // 월요일
 const ing = (name: string, qty: number | null, unit: Ingredient["unit"], o: Partial<Ingredient> = {}): Ingredient => ({ name, key: provisionalKey(name), qty, unit, scalable: true, optional: false, group: "주재료", ...o });
@@ -36,6 +36,27 @@ describe("한 주 식단 짜기", () => {
     const R = [rec("소고기미음", [ing("소고기", 10, "g")], { tags: ["이유식"] }), rec("오이무침", [ing("오이", 1, "개")]), rec("감자국", [ing("감자", 1, "개")])];
     expect(draftWeek(dinners(3), R, [], { ...O, dislikes: ["오이"] }).map((x) => x.recipe?.id)).toEqual(["감자국", undefined, undefined]);
     expect(plannable(R[0])).toBe(false);
+  });
+  it("싫어하는 재료는 빼도 되는(선택) 재료로 들어 있어도 넣지 않는다", () => {
+    const r = rec("시금치무침", [ing("시금치", 1, "단"), ing("땅콩", 10, "g", { optional: true })]);
+    expect(plannable(r)).toBe(true);
+    expect(plannable(r, ["땅콩"])).toBe(false);
+  });
+  it("이름이 같은 레시피는 하나로 센다 (모자란 날 수를 셈할 때)", () => {
+    const R = [rec("a", [ing("두부", 1, "모")], { title: "된장찌개" }), rec("b", [ing("감자", 1, "개")], { title: "된장 찌개" }), rec("c", [ing("오이", 1, "개")])];
+    expect(draftWeek(dinners(3), R, [], O).filter((x) => x.recipe).length).toBe(2);
+    expect(pickableCount(R, {})).toBe(2);
+    expect(pickableCount(R, { planned: [{ date: T, slot: "저녁", recipe: R[0], servings: 2 }] })).toBe(1);
+    expect(pickableCount(R, { dislikes: ["오이"] })).toBe(1);
+  });
+  it("뒷날에 정해 둔 요리와 이름이 같은 것은 바꿀 때도 고르지 않는다", () => {
+    const R = [rec("a", [ing("두부", 1, "모")], { title: "된장찌개" }), rec("b", [ing("두부", 1, "모")], { title: "된장찌개" }), rec("c", [ing("오이", 1, "개")])];
+    const w = draftWeek(dinners(2), R, [fr("두부", 5, "모", 9)], { ...O, fixed: { [`${addDays(T, 1)}|저녁`]: "a" } });
+    expect(w.map((x) => x.recipe?.id)).toEqual(["c", "a"]);
+  });
+  it("모자란 날의 새 메뉴를 물을 때: 앞에서 쓴 것과 그날 전에 기한이 지나는 것은 뺀다", () => {
+    const left = fridgeLeftFor(addDays(T, 3), [{ recipe: rec("두부찌개", [ing("두부", 1, "모")]), servings: 2 }], [fr("두부", 1, "모", 10), fr("감자", 5, "개", 30), fr("고등어", 1, "마리", 2), fr("오이", 1, "개", 3)], O);
+    expect(left.map((f) => f.name)).toEqual(["감자", "오이"]);
   });
   it("다른 걸로를 누르면 그 칸만 바뀐다", () => {
     const R = ["가", "나", "다", "라"].map((x, i) => rec(x, [ing(["감자", "오이", "두부", "당근"][i], 1, "개")]));
@@ -146,18 +167,94 @@ describe("한 주 이유식 짜기", () => {
     expect(babyIronGap({ ...p, tried: {} }, no, T)).toBeNull();
     expect(babyIronGap({ ...p, tried: { ...p.tried, beef: { name: "쇠고기", firstAt: T, result: "bad" } } }, no, T)).toBe("ask");
   });
-  it("후기·완료기에는 미음으로 돌아가지 않는다. 고기를 처음 먹일 때만 고기미음", () => {
+  it("후기·완료기: 먹여 본 것이 넉넉하면 미음으로 돌아가지 않고, 적으면 비우지 않고 한 가지씩 늘려 간다", () => {
     for (const [birth, stage] of [[-320, "late"], [-420, "done"]] as const) {
-      const few = baby({ birth: addDays(T, birth), stage, startedAt: addDays(T, -60), tried: ok("rice", "zucchini") });
-      const w = draftBabyWeek(few, weeks(2), { today: T });
-      expect(w[0].fresh?.id).toBe("beef");
-      expect(w.slice(3).filter((d) => d.recipe.kind === "early").map((d) => d.recipe.title), stage).toEqual([]);
-      expect(w.every(animal)).toBe(true);
-      const many = baby({ ...few, tried: ok("rice", "zucchini", "beef", "carrot", "onion", "potato", "sweet_potato", "egg_yolk", "broccoli", "cabbage", "apple", "pear", "cod", "kelp", "shiitake") });
+      const at = { birth: addDays(T, birth), stage, startedAt: addDays(T, -60) };
+      const many = baby({ ...at, tried: ok("rice", "zucchini", "beef", "carrot", "onion", "potato", "sweet_potato", "egg_yolk", "broccoli", "cabbage", "apple", "pear", "cod", "kelp", "shiitake") });
       const m = draftBabyWeek(many, weeks(2), { today: T });
+      expect(m.length).toBe(14);
+      expect(m.filter((d) => d.recipe.kind === "early").map((d) => d.recipe.title), stage).toEqual([]);
       expect(babyWeekMonotone(many, m)).toBe(false);
-      expect(babyWeekMonotone(few, draftBabyWeek({ ...few, tried: ok("rice", "beef", "carrot", "sweet_potato") }, weeks(1), { today: T }).map((d) => ({ recipe: d.recipe })))).toBe(true);
+      for (const tried of [{}, ok("rice"), ok("rice", "zucchini"), ok("rice", "zucchini", "beef")]) {
+        const few = baby({ ...at, tried });
+        const w = draftBabyWeek(few, weeks(2), { today: T });
+        expect(w.map((d) => d.date), `${stage} ${Object.keys(tried)}`).toEqual(weeks(2));
+        expect(babyWeekMonotone(few, w)).toBe(true);
+        // 새 재료는 지켜보는 날 내내 먹인다 (한 번만 주고 괜찮았다고 넘어가지 않게)
+        for (const [i, d] of w.entries()) if (d.fresh) for (const x of w.slice(i, i + d.watch!.of)) expect(x.recipe.ingredients.some((g) => findBabyFood(g.name)?.id === d.fresh!.id), `${x.date} ${x.recipe.title}`).toBe(true);
+        if ("beef" in tried) expect(w.every(animal)).toBe(true);
+      }
     }
+  });
+  it("어떤 알레르기든, 빼도 되는 재료로도 나오지 않는다. 이른 재료도 그렇다", () => {
+    const known = ok(...BABY_FOODS.map((f) => f.id));
+    for (const a of Object.keys(ALLERGENS)) for (const [age, stage] of [[190, "early"], [244, "mid"], [330, "late"], [420, "done"]] as const) {
+      const p = baby({ birth: addDays(T, -age), stage, startedAt: addDays(T, -60), allergies: [a], tried: known });
+      const w = draftBabyWeek(p, weeks(3), { today: T });
+      expect(w.length, `${a} ${stage}`).toBeGreaterThan(0);
+      for (const d of w) for (const i of d.recipe.ingredients) {
+        const f = findBabyFood(i.name)!;
+        expect(f.allergens.includes(a as never), `${a}: ${d.recipe.title} ${i.name}`).toBe(false);
+        if (!i.strained) expect(f.from <= babyContext(p, d.date).months, `${d.date} ${d.recipe.title} ${i.name}`).toBe(true);
+      }
+    }
+  });
+  it("짠 뒤에 적은 알레르기·이상 반응이 빼도 되는 재료여도 이유가 뜬다", () => {
+    const p = baby({ birth: addDays(T, -420), stage: "done", startedAt: addDays(T, -300), tried: ok(...BABY_FOODS.map((f) => f.id)) });
+    const e = [{ date: T, babyId: "sweet-potato-walnut-rice+beef" }];
+    expect(reviewBabyWeek(p, e, T).get(T)!.stop).toBeNull();
+    expect(reviewBabyWeek({ ...p, allergies: ["treenut"] }, e, T).get(T)!.stop).toContain("호두");
+    expect(reviewBabyWeek({ ...p, tried: { ...p.tried, walnut: markTried(p.tried.walnut, "bad", T) } }, e, T).get(T)!.stop).toContain("호두");
+  });
+  it("이상 반응을 적으면 닷새 동안 새 재료를 쉬고, 가까운 재료는 먼저 권하지 않는다", () => {
+    const at = { birth: addDays(T, -250), stage: "mid" as const, startedAt: addDays(T, -60) };
+    const bad = (id: string, name: string, badAt?: string) => ({ [id]: { name, firstAt: addDays(T, -30), result: "bad" as const, ...(badAt ? { badAt } : {}) } });
+    const w = draftBabyWeek(baby({ ...at, tried: { ...ok("rice", "beef", "zucchini", "carrot"), ...bad("potato", "감자", T) } }), weeks(2), { today: T });
+    expect(w.filter((d) => d.fresh).every((d) => d.date >= addDays(T, 5))).toBe(true);
+    expect(w.some((d) => d.fresh)).toBe(true);
+    const news = (tried: BabyProfile["tried"], stage: "early" | "mid" = "mid") => draftBabyWeek(baby({ ...at, stage, tried }), weeks(16), { today: T }).flatMap((d) => (d.fresh ? [BABY_FOODS.find((f) => f.id === d.fresh!.id)!] : []));
+    const base = ok("rice", "carrot", "shiitake", "apple", "pear", "onion", "zucchini");
+    expect(news({ ...base, ...ok("beef"), ...bad("cod", "대구") }).some((f) => f.group === "생선류" || f.allergens.includes("fish"))).toBe(false);
+    expect(news({ ...base, ...ok("beef"), ...bad("tofu", "두부") }).some((f) => f.allergens.includes("soy") || f.group === "콩·견과류")).toBe(false);
+    // 쇠고기에 반응이 있었으면 닭고기를 앱이 먼저 시작하지 않는다. 이미 잘 먹던 닭고기는 그대로 쓴다
+    expect(news({ ...ok("rice"), ...bad("beef", "쇠고기") }, "early").some((f) => f.group === "육류")).toBe(false);
+    const p = baby({ ...at, tried: { ...base, ...bad("beef", "쇠고기", T) } });
+    expect(babyIronGap(p, draftBabyWeek(p, weeks(1), { today: T }).map((d) => ({ date: d.date, babyId: d.recipe.id })), T)).toBe("ask");
+    const chicken = draftBabyWeek(baby({ ...at, tried: { ...base, ...ok("chicken_breast"), ...bad("beef", "쇠고기") } }), weeks(1), { today: T });
+    expect(chicken.length).toBe(7);
+    expect(chicken.every(animal)).toBe(true);
+    // 저장해 둔 식단도 다시 볼 때 막는다
+    expect(reviewBabyWeek(p, [{ date: T, babyId: "chicken-gruel" }], T).get(T)!.stop).toContain("반응");
+  });
+  it("결과를 바꾸면 반응이 있던 날을 함께 적고, 괜찮았다고 고치면 지운다", () => {
+    const t = { name: "감자", firstAt: addDays(T, -2), result: "watching" as const };
+    const bad = markTried(t, "bad", T);
+    expect(bad).toEqual({ ...t, result: "bad", badAt: T });
+    expect(markTried(bad, "ok", T)).toEqual({ ...t, result: "ok" });
+    expect(baby({ tried: { potato: bad } }).tried.potato.badAt).toBe(T);
+    expect("badAt" in baby({ tried: { potato: t } }).tried.potato).toBe(false);
+  });
+  it("같은 날 두 줄이 있으면 안 되는 쪽의 이유가 남는다", () => {
+    const p = baby({ birth: addDays(T, -250), stage: "mid", startedAt: addDays(T, -60), allergies: ["milk"], tried: ok("rice", "sweet_potato", "carrot") });
+    for (const ids of [["sweet-potato-carrot", "rice-gruel"], ["rice-gruel", "sweet-potato-carrot"]]) expect(reviewBabyWeek(p, ids.map((babyId) => ({ date: T, babyId })), T).get(T)!.stop).toContain("분유");
+  });
+  it("여러 가지를 지켜보는 중이면 가장 늦게 끝나는 것까지 기다리고, 날이 지난 것은 모두 물어본다", () => {
+    const at = { birth: addDays(T, -420), stage: "mid" as const, startedAt: addDays(T, -200) };
+    const w = (name: string, days: number) => ({ name, firstAt: addDays(T, -days), result: "watching" as const });
+    const clam = BABY_FOODS.find((f) => f.group === "조개류" && f.from <= 13)!;
+    const plan = draftBabyWeek(baby({ ...at, tried: { ...ok("rice", "beef"), [clam.id]: w(clam.name, 1), zucchini: w("애호박", 0) } }), weeks(2), { today: T });
+    expect(plan.find((d) => d.fresh)!.date >= addDays(T, 4)).toBe(true);
+    expect(babyToConfirm(baby({ ...at, tried: { ...ok("rice"), potato: w("감자", 10), zucchini: w("애호박", 1) } }), T)).toBe("감자");
+  });
+  it("고기를 곁들인 말이 메뉴와 단계에 맞는다", () => {
+    const end = (id: string) => babyRecipeById(id)!.steps.slice(-2).join(" ");
+    expect(end("potato-gruel+beef")).toMatch(/곱게 으깨요.*다 된 미음에 으깬 쇠고기를/);
+    expect(end("potato-carrot-rice+beef")).toMatch(/3mm로 다져요.*다 된 밥에 쇠고기를 섞고, 고기가 속까지 익도록/);
+    expect(end("old-pumpkin-carrot+chicken_breast")).toMatch(/3mm로 다져요.*다 된 죽에 닭고기를/);
+    expect(end("black-sesame-tatsoi-rice+beef")).toMatch(/5mm로 썰어요/);
+    const r = babyRecipeById("potato-gruel")!;
+    expect(forStage(r, "early")).toBe(r);
+    expect(forStage(r, "late").tip).toContain("체에 거르지 말고");
   });
   it("알레르기와 이상 반응이 있던 재료는 나오지 않는다", () => {
     const p = baby({ birth: addDays(T, -250), stage: "mid", startedAt: addDays(T, -90), allergies: ["soy", "fish"], tried: { ...ok("rice"), beef: { name: "쇠고기", firstAt: addDays(T, -20), result: "bad" } } });

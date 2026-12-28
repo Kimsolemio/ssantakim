@@ -142,7 +142,7 @@ export function PlanScreen({ initialStart, onClose }: { initialStart?: string; o
       {opened && (
         <EntrySheet e={opened} recipe={find(opened)} today={today} onClose={() => setOpenId(null)}
           onRecipe={(r) => { setOpenId(null); openRecipe(r.id); }}
-          onMake={() => { setOpenId(null); openGenerate({ dish: opened.title, notes: opened.needs?.length ? `${opened.needs.join(", ").slice(0, 400)} 쓰기` : "", auto: true, servings: opened.servings }); }}
+          onMake={() => { setOpenId(null); openGenerate({ dish: opened.title, notes: opened.needs?.length ? `${opened.needs.join(", ").slice(0, 400)} 쓰기` : "", auto: true, servings: opened.servings, planId: opened.id }); }}
           onReplace={() => { setOpenId(null); setPicking({ date: opened.date, slot: opened.slot, servings: opened.servings, replace: opened }); }}
           onMore={() => { setOpenId(null); setPicking({ date: opened.date, slot: SLOTS.find((s) => !entries.some((e) => e.date === opened.date && e.slot === s)) ?? "저녁" }); }}
           onRemove={() => void remove(opened)} />

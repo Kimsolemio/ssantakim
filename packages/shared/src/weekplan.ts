@@ -44,9 +44,19 @@ const dayOf = (iso: string) => { const [y, m, d] = iso.split("-").map(Number); r
 /** 주재료 하나 (어제와 겹치는지 볼 때): 고기·생선·두부 같은 첫 주재료 */
 const mainOf = (r: RecipeLike): Ingredient | undefined => r.ingredients.find((i) => i.group === "주재료" && !i.optional) ?? r.ingredients[0];
 
-/** 이 레시피로 우리 식단을 짜도 되는가 */
+/** 이 레시피로 우리 식단을 짜도 되는가. 싫어하는 재료에는 알레르기도 적어 두므로, 빼도 되는(선택) 재료여도 앱이 먼저 권하지 않는다 */
 export function plannable(r: Pick<Recipe, "title" | "ingredients" | "tags">, dislikes: readonly string[] = []): boolean {
-  return !isBabyRecipe(r.tags) && findDislikes([{ name: r.title }, ...r.ingredients.filter((i) => !i.optional)], dislikes).length === 0;
+  return !isBabyRecipe(r.tags) && findDislikes([{ name: r.title }, ...r.ingredients], dislikes).length === 0;
+}
+/** 빈 칸에 넣을 수 있는 저장한 요리의 수. 이름이 같은 레시피는 한 주에 한 번만 고르므로 하나로 센다 */
+export function pickableCount(recipes: readonly RecipeLike[], opts: Pick<WeekOptions, "dislikes" | "planned">): number {
+  const ids = new Set(opts.planned?.map((p) => p.recipe.id)), names = new Set(opts.planned?.map((p) => provisionalKey(p.recipe.title)));
+  return new Set(recipes.filter((r) => !ids.has(r.id) && plannable(r, opts.dislikes)).map((r) => provisionalKey(r.title)).filter((n) => !names.has(n))).size;
+}
+/** meals 를 해 먹고 난 뒤 date 에 아직 쓸 수 있는 냉장고 품목 (모자란 날의 새 메뉴를 물을 때: 이미 쓰기로 한 것과 그 전에 기한이 지나는 것은 뺀다) */
+export function fridgeLeftFor<F extends FridgeLike>(date: string, meals: readonly { recipe: RecipeLike; servings: number }[], fridge: F[], opts: MatchOptions): F[] {
+  const at = dayOf(date);
+  return meals.reduce((left, m) => use(left, m.recipe, m.servings, opts), fridge).filter((f) => { const d = daysUntil(f.expiresAt, at); return d == null || d >= 0; });
 }
 
 function use<F extends FridgeLike>(fridge: F[], r: RecipeLike, servings: number, opts: MatchOptions): F[] {
@@ -89,7 +99,8 @@ export function draftWeek<R extends RecipeLike, F extends FridgeLike>(cells: Pla
   const pool = recipes.filter((r) => plannable(r, opts.dislikes));
   const planned = [...(opts.planned ?? [])].sort(byCell);
   const taken = new Set<string>([...planned.map((p) => p.recipe.id), ...Object.values(opts.fixed ?? {})]);
-  const names = new Set([...planned.map((p) => provisionalKey(p.recipe.title))]);
+  const pins = new Set(Object.values(opts.fixed ?? {}));
+  const names = new Set([...planned.map((p) => p.recipe), ...recipes.filter((r) => pins.has(r.id))].map((r) => provisionalKey(r.title)));
   const mains = new Map<string, Ingredient | undefined>(planned.map((p) => [p.date, mainOf(p.recipe)]));
   let left: F[] = fridge;
   const todo = [...cells].sort(byCell);
